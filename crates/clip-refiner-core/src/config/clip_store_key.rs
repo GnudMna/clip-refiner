@@ -2,7 +2,7 @@
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::atomic_io::write_bytes_atomically;
 use super::paths::get_config_dir;
@@ -19,6 +19,7 @@ type Result<T> = std::result::Result<T, ConfigError>;
 // ======================================================================
 const CLIP_STORE_KEY_FILE: &str = "registered-clips.key";
 static CLIP_STORE_KEY: OnceLock<[u8; CIPHER_KEY_LEN]> = OnceLock::new();
+static CLIP_STORE_KEY_INIT_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(any(test, feature = "test-helpers"))]
 thread_local! {
@@ -44,6 +45,15 @@ pub fn clip_store_key() -> Result<[u8; CIPHER_KEY_LEN]> {
         return Ok(key);
     }
 
+    if let Some(key) = CLIP_STORE_KEY.get() {
+        return Ok(*key);
+    }
+
+    // 初回の読み込み・生成を直列化する。複数スレッドが別々の鍵を生成し、
+    // ファイルとメモリで異なる鍵が残るのを防ぐ
+    let _guard = CLIP_STORE_KEY_INIT_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     if let Some(key) = CLIP_STORE_KEY.get() {
         return Ok(*key);
     }
