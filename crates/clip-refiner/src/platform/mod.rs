@@ -4,6 +4,7 @@
 
 pub(crate) mod autostart;
 pub(crate) mod bundled_docs;
+pub(crate) mod gdi;
 pub(crate) mod ocr;
 pub(crate) mod ocr_overlay;
 pub(crate) mod screen_capture;

@@ -9,19 +9,19 @@ use std::os::windows::io::AsRawHandle;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_BROKEN_PIPE, ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED,
-    HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_BROKEN_PIPE, ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HANDLE,
+    WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
-use windows::core::PCWSTR;
+use windows::core::{Owned, PCWSTR};
 
 // ======================================================================
 // overlapped I/O
 // ======================================================================
 /// 完了通知用の手動リセットイベント
-pub(super) struct EventHandle(HANDLE);
+pub(super) struct EventHandle(Owned<HANDLE>);
 
 impl EventHandle {
     /// 非シグナル状態のイベントを作る
@@ -32,15 +32,38 @@ impl EventHandle {
         // SAFETY: セキュリティ属性と名前を渡さない単純なイベント作成
         let handle = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
             .map_err(|err| win32_io_error(&err))?;
-        Ok(Self(handle))
+        // SAFETY: `CreateEventW` が返した有効なハンドルの所有権を `Owned` へ移す
+        Ok(Self(unsafe { Owned::new(handle) }))
     }
 }
 
-impl Drop for EventHandle {
-    fn drop(&mut self) {
-        // SAFETY: `new` で作成した有効なハンドルを、ここで 1 度だけ閉じる
-        unsafe {
-            let _ = CloseHandle(self.0);
+/// イベントのシグナルを期限まで待つ
+///
+/// 待機時間は切り上げ、タイマー精度で期限前に `WAIT_TIMEOUT` が返った場合は残りを再度待つ。
+/// 期限より早く打ち切らないことを保証する
+///
+/// # Arguments
+/// * `event` - 待機対象のイベント
+/// * `deadline` - 待機を打ち切る時刻。`None` は無期限
+///
+/// # Returns
+/// * `WAIT_EVENT` - `WaitForSingleObject` の結果。期限到達時は `WAIT_TIMEOUT`
+///
+/// # Safety
+/// `event` は有効なハンドルで、呼び出し中は生存していること
+unsafe fn wait_until(event: HANDLE, deadline: Option<Instant>) -> WAIT_EVENT {
+    loop {
+        let timeout_ms = deadline.map_or(INFINITE, |limit| {
+            let remaining = limit.saturating_duration_since(Instant::now());
+            // ミリ秒未満の端数も待つ。INFINITE (u32::MAX) と取り違えない範囲に収める
+            let ms = remaining.as_micros().div_ceil(1000);
+            u32::try_from(ms).map_or(u32::MAX - 1, |ms| ms.min(u32::MAX - 1))
+        });
+        // SAFETY: 呼び出し側が `event` の有効性を保証している
+        let waited = unsafe { WaitForSingleObject(event, timeout_ms) };
+        let reached = deadline.is_none_or(|limit| Instant::now() >= limit);
+        if waited != WAIT_TIMEOUT || reached {
+            return waited;
         }
     }
 }
@@ -80,7 +103,7 @@ pub(super) fn overlapped_io(
 ) -> io::Result<u32> {
     let event = EventHandle::new()?;
     let mut overlapped = OVERLAPPED {
-        hEvent: event.0,
+        hEvent: *event.0,
         ..Default::default()
     };
     let handle = HANDLE(pipe.as_raw_handle());
@@ -89,13 +112,8 @@ pub(super) fn overlapped_io(
     match start(&raw mut overlapped) {
         Ok(()) => {}
         Err(err) if err.code() == ERROR_IO_PENDING.into() => {
-            let timeout_ms = deadline.map_or(INFINITE, |limit| {
-                let remaining = limit.saturating_duration_since(Instant::now());
-                // INFINITE (u32::MAX) と取り違えない範囲に収める
-                u32::try_from(remaining.as_millis()).map_or(u32::MAX - 1, |ms| ms.min(u32::MAX - 1))
-            });
             // SAFETY: `event` は有効なイベントハンドルで、呼び出し中は生存する
-            let waited = unsafe { WaitForSingleObject(event.0, timeout_ms) };
+            let waited = unsafe { wait_until(*event.0, deadline) };
             if waited != WAIT_OBJECT_0 {
                 timed_out = waited == WAIT_TIMEOUT;
                 // SAFETY: `handle` は有効なパイプで、`overlapped` は発行した I/O のもの

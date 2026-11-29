@@ -1,15 +1,15 @@
 use anyhow::{Context, Result, bail};
-use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, RGBQUAD, ReleaseDC, SRCCOPY,
-    SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, DIB_RGB_COLORS,
+    GetDIBits, RGBQUAD, SRCCOPY, SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
+use windows::core::Owned;
 
 use super::types::{RgbaImage, ScreenRect};
+use crate::platform::gdi::{MemoryDc, ScreenDc};
 
 // ======================================================================
 // パブリック関数
@@ -38,46 +38,37 @@ pub(crate) fn capture_screen_region(rect: ScreenRect) -> Result<RgbaImage> {
         .checked_mul(rect.height)
         .context("ピクセル数の計算に失敗")?;
 
-    // SAFETY: 各ハンドルは取得失敗を確認してから使い、全経路で取得済みのものだけを解放する
-    // `bgra` は 32bpp トップダウンで `width * height * 4` バイト (行パディングなし) を確保し、
+    // DC とビットマップは取得順の逆順 (ビットマップ → メモリ DC → 画面 DC) でドロップされる
+    let screen = ScreenDc::acquire()?;
+    let mem = MemoryDc::compatible_with(&screen)?;
+
+    // SAFETY: `screen` は有効な DC で、呼び出し中は生存する
+    let hbitmap = unsafe { CreateCompatibleBitmap(screen.raw(), width, height) };
+    if hbitmap.is_invalid() {
+        bail!("ビットマップの作成に失敗");
+    }
+    // SAFETY: 有効なビットマップの所有権を `Owned` へ移し、ドロップ時に `DeleteObject` する
+    let hbitmap = unsafe { Owned::new(hbitmap) };
+
+    // SAFETY: `bgra` は 32bpp トップダウンで `width * height * 4` バイト (行パディングなし) を確保し、
     // `GetDIBits` が書き込む `rect.height` 行分を収められる
+    // ビットマップは `GetDIBits` の前に DC から選択解除する
     unsafe {
-        let hdc_screen = GetDC(Some(HWND::default()));
-        if hdc_screen.is_invalid() {
-            bail!("画面 DC の取得に失敗");
-        }
-
-        let hdc_mem = CreateCompatibleDC(Some(hdc_screen));
-        if hdc_mem.is_invalid() {
-            let _ = ReleaseDC(Some(HWND::default()), hdc_screen);
-            bail!("互換 DC の作成に失敗");
-        }
-
-        let hbitmap = CreateCompatibleBitmap(hdc_screen, width, height);
-        if hbitmap.is_invalid() {
-            let _ = DeleteDC(hdc_mem);
-            let _ = ReleaseDC(Some(HWND::default()), hdc_screen);
-            bail!("ビットマップの作成に失敗");
-        }
-
-        let old_bitmap = SelectObject(hdc_mem, hbitmap.into());
+        let old_bitmap = SelectObject(mem.raw(), (*hbitmap).into());
         let blt_ok = BitBlt(
-            hdc_mem,
+            mem.raw(),
             0,
             0,
             width,
             height,
-            Some(hdc_screen),
+            Some(screen.raw()),
             rect.x,
             rect.y,
             SRCCOPY,
         );
-        SelectObject(hdc_mem, old_bitmap);
+        SelectObject(mem.raw(), old_bitmap);
 
         if blt_ok.is_err() {
-            let _ = DeleteObject(hbitmap.into());
-            let _ = DeleteDC(hdc_mem);
-            let _ = ReleaseDC(Some(HWND::default()), hdc_screen);
             bail!("画面の BitBlt に失敗");
         }
 
@@ -101,17 +92,14 @@ pub(crate) fn capture_screen_region(rect: ScreenRect) -> Result<RgbaImage> {
         let mut bgra = vec![0u8; pixel_count as usize * 4];
 
         let lines = GetDIBits(
-            hdc_mem,
-            hbitmap,
+            mem.raw(),
+            *hbitmap,
             0,
             rect.height,
             Some(bgra.as_mut_ptr().cast()),
             &raw mut bmi,
             DIB_RGB_COLORS,
         );
-        let _ = DeleteObject(hbitmap.into());
-        let _ = DeleteDC(hdc_mem);
-        let _ = ReleaseDC(Some(HWND::default()), hdc_screen);
 
         if lines == 0 {
             bail!("DIB データの取得に失敗");

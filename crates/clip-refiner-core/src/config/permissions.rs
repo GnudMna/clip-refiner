@@ -8,9 +8,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 
-use windows::Win32::Foundation::{
-    CloseHandle, GENERIC_ALL, GetLastError, HANDLE, HLOCAL, LocalFree,
-};
+use windows::Win32::Foundation::{GENERIC_ALL, GetLastError, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SetEntriesInAclW,
     SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
@@ -23,7 +21,7 @@ use windows::Win32::Security::{
     TokenUser,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{Owned, PCWSTR, PWSTR};
 
 use crate::error::ConfigError;
 
@@ -105,11 +103,11 @@ pub struct OwnerOnlySecurityAttributes {
     _descriptor: Box<SECURITY_DESCRIPTOR>,
     /// Win32 API へ渡す属性
     attrs: SECURITY_ATTRIBUTES,
-    /// `SetEntriesInAclW` が確保した ACL (`Drop` で `LocalFree`)
-    dacl: *mut ACL,
+    /// `SetEntriesInAclW` が確保した ACL (`Owned` が破棄時に `LocalFree`)
+    _dacl: Owned<HLOCAL>,
 }
 
-// SAFETY: `dacl` の生ポインタは `LocalFree` 専用で、別スレッドへ移動しても所有権は 1 つに限られる
+// SAFETY: `_dacl` の生ポインタは解放専用で、別スレッドへ移動しても所有権は 1 つに限られる
 // `attrs` が指す記述子は `_descriptor` の `Box` が所有するため、移動後もアドレスは変わらない
 unsafe impl Send for OwnerOnlySecurityAttributes {}
 
@@ -123,6 +121,7 @@ impl OwnerOnlySecurityAttributes {
     /// SID 取得・ACL / セキュリティ記述子の構築に失敗した場合
     pub fn new() -> Result<Self> {
         let dacl = build_owner_only_acl(NO_INHERITANCE)?;
+        let dacl_ptr = dacl.0.cast::<ACL>();
         let mut descriptor = Box::new(SECURITY_DESCRIPTOR::default());
         let descriptor_ptr = ptr::from_mut(descriptor.as_mut()).cast();
 
@@ -138,7 +137,7 @@ impl OwnerOnlySecurityAttributes {
             SetSecurityDescriptorDacl(
                 PSECURITY_DESCRIPTOR(descriptor_ptr),
                 true,
-                Some(dacl),
+                Some(dacl_ptr),
                 false,
             )
             .map_err(|e| {
@@ -159,7 +158,7 @@ impl OwnerOnlySecurityAttributes {
         Ok(Self {
             _descriptor: descriptor,
             attrs,
-            dacl,
+            _dacl: dacl,
         })
     }
 
@@ -172,18 +171,6 @@ impl OwnerOnlySecurityAttributes {
     /// * `*const SECURITY_ATTRIBUTES` - 属性へのポインタ
     pub fn as_ptr(&self) -> *const SECURITY_ATTRIBUTES {
         &raw const self.attrs
-    }
-}
-
-impl Drop for OwnerOnlySecurityAttributes {
-    fn drop(&mut self) {
-        if !self.dacl.is_null() {
-            // SAFETY: `dacl` は `SetEntriesInAclW` が確保した未解放の ACL で、解放後に null へ戻す
-            unsafe {
-                let _ = LocalFree(Some(HLOCAL(self.dacl.cast())));
-            }
-            self.dacl = ptr::null_mut();
-        }
     }
 }
 
@@ -200,6 +187,7 @@ fn apply_owner_only_dacl(path: &Path, is_directory: bool) -> Result<()> {
         NO_INHERITANCE
     };
 
+    // 関数を抜ける際に `Owned` が `LocalFree` する
     let new_dacl = build_owner_only_acl(inheritance)?;
 
     let security_info = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
@@ -211,15 +199,10 @@ fn apply_owner_only_dacl(path: &Path, is_directory: bool) -> Result<()> {
             security_info,
             None,
             None,
-            Some(new_dacl),
+            Some(new_dacl.0.cast::<ACL>()),
             None,
         )
     };
-
-    // SAFETY: `new_dacl` は `SetEntriesInAclW` が確保した ACL で、以降は参照しない
-    unsafe {
-        let _ = LocalFree(Some(HLOCAL(new_dacl.cast())));
-    }
 
     if !set_security_result.is_ok() {
         return Err(dacl_err(format!(
@@ -234,17 +217,17 @@ fn apply_owner_only_dacl(path: &Path, is_directory: bool) -> Result<()> {
 
 /// 現在ユーザーへ `GENERIC_ALL` を付与する ACL を構築する
 ///
-/// 戻り値は呼び出し側が `LocalFree` する
+/// 戻り値は破棄時に `LocalFree` される (`ACL` へは `.0.cast::<ACL>()` で参照する)
 ///
 /// # Arguments
 /// * `inheritance` - ACE の継承フラグ
 ///
 /// # Returns
-/// * `Result<*mut ACL>` - 構築した ACL
+/// * `Result<Owned<HLOCAL>>` - 構築した ACL の所有ハンドル
 ///
 /// # Errors
 /// SID 取得または `SetEntriesInAclW` に失敗した場合
-fn build_owner_only_acl(inheritance: ACE_FLAGS) -> Result<*mut ACL> {
+fn build_owner_only_acl(inheritance: ACE_FLAGS) -> Result<Owned<HLOCAL>> {
     let mut sid = current_process_user_sid()?;
     let trustee = TRUSTEE_W {
         pMultipleTrustee: ptr::null_mut(),
@@ -262,7 +245,7 @@ fn build_owner_only_acl(inheritance: ACE_FLAGS) -> Result<*mut ACL> {
         Trustee: trustee,
     };
 
-    let mut new_dacl = ptr::null_mut();
+    let mut new_dacl: *mut ACL = ptr::null_mut();
     // SAFETY: `explicit` の SID ポインタは `sid` を指し、`sid` は呼び出し完了まで生存する
     let set_acl_result = unsafe { SetEntriesInAclW(Some(&[explicit]), None, &raw mut new_dacl) };
     if !set_acl_result.is_ok() {
@@ -272,29 +255,31 @@ fn build_owner_only_acl(inheritance: ACE_FLAGS) -> Result<*mut ACL> {
         )));
     }
 
-    Ok(new_dacl)
+    // SAFETY: `new_dacl` は `SetEntriesInAclW` が `LocalAlloc` で確保した ACL で、所有権を `Owned` へ移す
+    Ok(unsafe { Owned::new(HLOCAL(new_dacl.cast())) })
 }
 
 /// 現在のプロセスを実行しているユーザーの SID を返す
 fn current_process_user_sid() -> Result<Vec<u8>> {
-    // SAFETY: トークンハンドルは取得成功後に必ず閉じる
+    // SAFETY: トークンハンドルは取得成功後に `Owned` が閉じる
     // `buffer` は 1 回目の呼び出しで得た必要サイズで確保し、2 回目の成功時のみ `TOKEN_USER` として読む
     // `sid` は `buffer` 内を指し、`buffer` が生存している間にコピーする
     unsafe {
-        let mut token = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token).is_err() {
+        let mut raw_token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut raw_token).is_err() {
             return Err(dacl_err(format!(
                 "プロセストークンのオープンに失敗しました (code={})",
                 GetLastError().0
             )));
         }
+        let token = Owned::new(raw_token);
 
         let mut buffer_len = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &raw mut buffer_len);
+        let _ = GetTokenInformation(*token, TokenUser, None, 0, &raw mut buffer_len);
 
         let mut buffer = vec![0u8; buffer_len as usize];
         if GetTokenInformation(
-            token,
+            *token,
             TokenUser,
             Some(buffer.as_mut_ptr().cast()),
             buffer_len,
@@ -303,12 +288,11 @@ fn current_process_user_sid() -> Result<Vec<u8>> {
         .is_err()
         {
             let code = GetLastError().0;
-            let _ = CloseHandle(token);
             return Err(dacl_err(format!(
                 "トークン情報の取得に失敗しました (code={code})"
             )));
         }
-        let _ = CloseHandle(token);
+        drop(token);
 
         let token_user = ptr::read_unaligned(buffer.as_ptr().cast::<TOKEN_USER>());
         let sid = token_user.User.Sid;

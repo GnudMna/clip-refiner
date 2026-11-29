@@ -2,11 +2,11 @@
 
 use std::ptr;
 
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Foundation::HLOCAL;
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
-use windows::core::PCWSTR;
+use windows::core::{Owned, PCWSTR};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::ConfigError;
@@ -41,13 +41,12 @@ pub(crate) fn protect(data: &[u8]) -> Result<Vec<u8>> {
     }
     .map_err(|e| ConfigError::dpapi(format!("DPAPI によるデータ保護に失敗: {e}")))?;
 
+    // SAFETY: `output.pbData` は DPAPI が `LocalAlloc` で確保した領域で、`Owned` が 1 度だけ `LocalFree` する
+    let output_buffer = unsafe { Owned::new(HLOCAL(output.pbData.cast())) };
     // SAFETY: 成功時の `output` は DPAPI が確保した `cbData` バイトの有効な領域を指す
     let protected =
         unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
-    // SAFETY: `output.pbData` は DPAPI が `LocalAlloc` で確保した領域で、コピー後は参照しない
-    unsafe {
-        let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
-    }
+    drop(output_buffer);
     Ok(protected)
 }
 
@@ -83,15 +82,16 @@ pub(crate) fn unprotect(blob: &[u8], expected_len: usize) -> Result<Zeroizing<Ve
         return Err(ConfigError::dpapi("DPAPI 復号データが空です"));
     }
 
+    // SAFETY: `output.pbData` は DPAPI が `LocalAlloc` で確保した領域で、`Owned` が 1 度だけ `LocalFree` する
+    let output_buffer = unsafe { Owned::new(HLOCAL(output.pbData.cast())) };
+
     // SAFETY: 成功時の `output` は DPAPI が確保した `cbData` バイトの書き込み可能な領域を指す
-    // 他から参照されない領域で、`plain` は `LocalFree` より前にのみ使う
+    // 他から参照されない領域で、`plain` は `output_buffer` のドロップより前にのみ使う
     let plain = unsafe { std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize) };
     let data = (plain.len() == expected_len).then(|| Zeroizing::new(plain.to_vec()));
     plain.zeroize();
-    // SAFETY: `output.pbData` は DPAPI が確保した領域で、ゼロ化後は `plain` を参照しない
-    unsafe {
-        let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
-    }
+    // ゼロ化後に解放する (`plain` はこれ以降参照しない)
+    drop(output_buffer);
     data.ok_or_else(|| ConfigError::dpapi("DPAPI 復号データの長さが不正です"))
 }
 

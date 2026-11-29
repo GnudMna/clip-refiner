@@ -3,14 +3,15 @@ use std::ptr;
 use anyhow::{Context, Result, bail};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, HGDIOBJ,
-    RGBQUAD, ReleaseDC, SelectObject,
+    AC_SRC_ALPHA, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateDIBSection,
+    DIB_RGB_COLORS, HBITMAP, HGDIOBJ, RGBQUAD, SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow};
+use windows::core::Owned;
 
 use super::geometry::{clamp_rect, expand_rect};
 use super::types::{BORDER_PIXEL, BORDER_WIDTH, DIM_ALPHA, SelectionRect};
+use crate::platform::gdi::{MemoryDc, ScreenDc};
 
 // ======================================================================
 // レイヤード描画
@@ -29,10 +30,13 @@ pub(crate) struct LayeredOverlay {
 }
 
 /// `UpdateLayeredWindow` 用 GDI リソース (再利用)
+///
+/// フィールドは宣言順にドロップされるため、`Drop` で選択を戻した後、
+/// DIB → メモリ DC → 画面 DC の順で解放される
 struct LayeredPresenter {
-    hdc_screen: HDC,
-    hdc_mem: HDC,
-    hbmp: HBITMAP,
+    _hbmp: Owned<HBITMAP>,
+    hdc_mem: MemoryDc,
+    hdc_screen: ScreenDc,
     /// DIB セクションのピクセル領域 (`bits_len` バイト)
     bits: *mut core::ffi::c_void,
     /// `bits` が指す領域のバイト数 (`width * height * 4`)
@@ -131,13 +135,10 @@ impl LayeredOverlay {
 
 impl Drop for LayeredPresenter {
     fn drop(&mut self) {
-        // SAFETY: 各ハンドルは `new` で取得した未解放のもので、ここで 1 度だけ解放する
-        // 元のビットマップを選択し直してから DIB を削除する
+        // SAFETY: `hdc_mem` は有効なメモリ DC で、`saved_bitmap` は `new` で選択前に得た元のビットマップ
+        // DIB を削除する前に DC から選択解除する (解放は各フィールドの `Drop` が行う)
         unsafe {
-            SelectObject(self.hdc_mem, self.saved_bitmap);
-            let _ = DeleteObject(self.hbmp.into());
-            let _ = DeleteDC(self.hdc_mem);
-            let _ = ReleaseDC(Some(HWND::default()), self.hdc_screen);
+            SelectObject(self.hdc_mem.raw(), self.saved_bitmap);
         }
     }
 }
@@ -150,60 +151,40 @@ impl LayeredPresenter {
             .and_then(|w| w.checked_mul(usize::try_from(height).ok()?))
             .and_then(|pixels| pixels.checked_mul(4))
             .context("DIB セクションのサイズ計算に失敗")?;
-        // ハンドル取得後に `?` で抜けると解放漏れになるため、失敗しうる前処理は先に済ませる
         let bmi = bitmap_info(width, height)?;
 
-        // SAFETY: 失敗時は取得済みのハンドルだけを解放して早期に返す
-        // `bmi` / `bits` は呼び出し中に生存するローカル変数を指す
-        unsafe {
-            let hdc_screen = GetDC(Some(HWND::default()));
-            if hdc_screen.is_invalid() {
-                bail!("画面 DC の取得に失敗");
-            }
+        let hdc_screen = ScreenDc::acquire()?;
+        let hdc_mem = MemoryDc::compatible_with(&hdc_screen)?;
 
-            let hdc_mem = CreateCompatibleDC(Some(hdc_screen));
-            if hdc_mem.is_invalid() {
-                let _ = ReleaseDC(Some(HWND::default()), hdc_screen);
-                bail!("互換 DC の作成に失敗");
-            }
-
-            let mut bits: *mut core::ffi::c_void = ptr::null_mut();
-            let created = CreateDIBSection(
-                Some(hdc_mem),
+        let mut bits: *mut core::ffi::c_void = ptr::null_mut();
+        // SAFETY: `bmi` / `bits` は呼び出し中に生存するローカル変数を指す
+        let created = unsafe {
+            CreateDIBSection(
+                Some(hdc_mem.raw()),
                 &raw const bmi,
                 DIB_RGB_COLORS,
                 &raw mut bits,
                 None,
                 0,
-            );
-            let hbmp = match created {
-                Ok(hbmp) if !hbmp.is_invalid() && !bits.is_null() => hbmp,
-                other => {
-                    if let Ok(hbmp) = &other
-                        && !hbmp.is_invalid()
-                    {
-                        let _ = DeleteObject((*hbmp).into());
-                    }
-                    let _ = DeleteDC(hdc_mem);
-                    let _ = ReleaseDC(Some(HWND::default()), hdc_screen);
-                    let error = match other {
-                        Err(err) => anyhow::Error::new(err),
-                        Ok(_) => anyhow::anyhow!("無効なハンドルが返された"),
-                    };
-                    return Err(error.context("DIB セクションの作成に失敗"));
-                }
-            };
-
-            let saved_bitmap = SelectObject(hdc_mem, hbmp.into());
-            Ok(Self {
-                hdc_screen,
-                hdc_mem,
-                hbmp,
-                bits,
-                bits_len,
-                saved_bitmap,
-            })
+            )
+        };
+        let hbmp = created.context("DIB セクションの作成に失敗")?;
+        // SAFETY: 有効な DIB の所有権を `Owned` へ移し、ドロップ時に `DeleteObject` する
+        let hbmp = unsafe { Owned::new(hbmp) };
+        if hbmp.is_invalid() || bits.is_null() {
+            bail!("DIB セクションの作成に失敗: 無効なハンドルが返された");
         }
+
+        // SAFETY: `hdc_mem` / `hbmp` は有効で、元のビットマップは `Drop` で選択し直す
+        let saved_bitmap = unsafe { SelectObject(hdc_mem.raw(), (*hbmp).into()) };
+        Ok(Self {
+            _hbmp: hbmp,
+            hdc_mem,
+            hdc_screen,
+            bits,
+            bits_len,
+            saved_bitmap,
+        })
     }
 
     /// ビットマップをウィンドウへ反映する
@@ -232,10 +213,10 @@ impl LayeredPresenter {
 
             UpdateLayeredWindow(
                 hwnd,
-                Some(self.hdc_screen),
+                Some(self.hdc_screen.raw()),
                 None,
                 Some(&raw const size),
-                Some(self.hdc_mem),
+                Some(self.hdc_mem.raw()),
                 Some(&raw const point),
                 COLORREF(0),
                 Some(&raw const blend),
