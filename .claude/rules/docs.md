@@ -24,7 +24,7 @@ paths:
 
 - `docs/user/` (利用者向け・mdBook 原稿): MSI / ポータブル ZIP に同梱するため、`docs/dev/` など外部へリンクしない。制約の全体は [ドキュメントの配置](../../docs/dev/contributing.md#ドキュメントの配置) に従う
 - `docs/dev/architecture.md`: ディレクトリ・命名規則の単位で書き、ファイル単位の責務表を増やさない。パスの検証は同書の冒頭に従う
-- `CHANGELOG.md`: 書き方は冒頭の規約に従う。`release.ps1` が `[Unreleased]` 節を読むため、見出し構造を崩さない
+- `CHANGELOG.md`: 書き方は [CHANGELOG の書き方](../../docs/dev/contributing.md#changelog-の書き方) に従う。`release.ps1` が `[Unreleased]` 節を読むため、見出し構造を崩さない
 
 ## 同期
 
