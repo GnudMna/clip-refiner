@@ -6,8 +6,8 @@
 
 ### ブランチ
 
-- 作業ブランチは最新の `origin/develop` から切り、Pull Request の向き先も `develop` にする。`main` へはリリースのときだけ取り込む
-- upstreamは `develop` にしない。
+- 作業ブランチは最新の `origin/develop` から切り、Pull Request の向き先も `develop` にする。`main` へはリリースのときだけ、`release/v{version}` から取り込む ([ブランチの流れ](#ブランチの流れ))
+- upstream は `develop` (`main`) にしない
 - 1 ブランチ 1 目的にする。無関係な修正は別ブランチに分ける
 - ブランチ名は `<prefix>/<kebab-case>`。後半は内容が分かる英小文字・数字・ハイフンで書く (例: `fix/ipc-line-limit`, `refactor/split-large-files`)
 - prefix は次から選ぶ。新機能と既存機能の変更はどちらも `feature` を使う (`feat` / `update` は使わない)
@@ -22,6 +22,30 @@
 | `test` | テストの追加・修正 | `Test` |
 | `security` | 脆弱性・防御の強化 | `Security` |
 | `release` | `release/v{version}` の形式 | `Release` |
+
+### ブランチの流れ
+
+```text
+feature/* (fix/* など)
+  ↓ Squash
+develop
+  ↓ ブランチを切る
+release/v{version}
+  ↓ Merge Commit
+main
+  ↓ Merge Commit
+develop
+```
+
+| 向き | マージ方法 | 内容 |
+| :--- | :--- | :--- |
+| 作業ブランチ → `develop` | Squash | 通常の変更。1 Pull Request が 1 コミットになる |
+| `develop` → `release/v{version}` | ブランチを切る | リリース準備。バージョン更新と署名までをここで行う |
+| `release/v{version}` → `main` | Merge Commit | リリースの取り込み。`main` はリリース済みの状態だけを持つ |
+| `main` → `develop` | Merge Commit | `release/v{version}` のコミットと `main` の履歴を `develop` へ戻す |
+
+- `release/v{version}` は `main` へ取り込んだ後に削除する。手順は [リリース後の作業](release.md#リリース後の作業) に従う
+- `main` へ直接コミットしない。`develop` と `main` の差はリリース時の取り込みだけにする
 
 ### worktree
 
@@ -51,8 +75,9 @@ git branch -m <prefix>/<kebab-case>
 ### Pull Request
 
 - 作成前に [品質チェック](testing.md#品質チェック) を通す。通せなかった項目は本文に書く
-- タイトルはコミットメッセージと同じ `<Type>: <日本語の要約>` にする。スカッシュコミットの件名になる
-- 本文には次を書く
+- 向き先は `develop`。リリースのときだけ [ブランチの流れ](#ブランチの流れ) の向きに従う
+- タイトルはコミットメッセージと同じ `<Type>: <日本語の要約>` にする。`develop` への Squash で、タイトルとその参照番号がコミットの件名、本文がコミットの本文になる (`.gitea/default_merge_message/SQUASH_TEMPLATE.md`)
+- 本文は [テンプレート](../../.github/PULL_REQUEST_TEMPLATE.md) に沿って書く。項目は次のとおり
 
 | 項目 | 内容 |
 | :--- | :--- |
@@ -61,7 +86,7 @@ git branch -m <prefix>/<kebab-case>
 | 動作確認 | 実行した品質チェックと手動確認の内容 |
 | 備考 | 備考 |
 
-- なお、テンプレートは`.github/PULL_REQUEST_TEMPLATE.md` である
+- 本文がそのままコミットの本文になるため、Squash 後も履歴として読める内容にする
 
 ## コーディング規約
 

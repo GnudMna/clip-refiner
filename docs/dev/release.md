@@ -6,7 +6,7 @@
 
 1. [準備](#準備): ツールと鍵をそろえ、CHANGELOG とドキュメントを仕上げる
 2. [リリーススクリプト](#リリーススクリプト-releaseps1): `release/v{version}` ブランチで `release.ps1` を実行し、バージョン更新・品質チェック・コミット・MSI / ポータブル ZIP の作成と署名を一括で行う
-3. [リリース後の作業](#リリース後の作業): ブランチの反映・タグ付け・アセットの公開と配信の確認
+3. [リリース後の作業](#リリース後の作業): ブランチの反映・`main` へのマージ・タグ付け・`develop` への反映・アセットの公開と配信の確認
 
 ## 準備
 
@@ -70,11 +70,16 @@ git switch -c release/v1.1.0 origin/develop
 
 ## リリース後の作業
 
+ブランチ全体の流れは [ブランチの流れ](contributing.md#ブランチの流れ) を参照する。
+
 1. `git push -u origin release/v{version}` でリモートへ反映する
-2. `release/v{version}` から `main` と `develop` へ、それぞれ Pull Request を作ってマージする。`main` と競合する場合は、先に `main` を release ブランチへマージしてから Pull Request を作る
-3. Gitea 上で `v{version}` タグを付与する
-4. GitHub Release へ MSI (`target/wix/`) / ポータブル ZIP (`target/portable/`) と、それぞれの署名ファイル (`*.msi.minisig` / `*-portable.zip.minisig`) をアップロードする
-5. GitHub Release を公開し (ドラフト・プレリリースはアプリの更新対象にならない)、次を確認する。アプリは digest と署名のどちらかが欠けたアセットを適用しない ([アプリ更新の検証](../user/security.md#アプリ更新の検証))
+2. `release/v{version}` から `main` へ Pull Request を作り、**Merge Commit** でマージする
+3. Gitea 上で `main` のマージコミットに `v{version}` タグを付与する
+4. `main` から `develop` へ Pull Request を作り、**Merge Commit** でマージする (リリースコミットを `develop` へ戻す)
+5. `release/v{version}` ブランチをリモート・ローカルともに削除する
+
+6. GitHub Release へ MSI (`target/wix/`) / ポータブル ZIP (`target/portable/`) と、それぞれの署名ファイル (`*.msi.minisig` / `*-portable.zip.minisig`) をアップロードする
+7. GitHub Release を公開し (ドラフト・プレリリースはアプリの更新対象にならない)、次を確認する。アプリは digest と署名のどちらかが欠けたアセットを適用しない ([アプリ更新の検証](../user/security.md#アプリ更新の検証))
    - `https://api.github.com/repos/GnudMna/clip-refiner/releases/latest` がこの版を返し、各アセットに `digest` (`sha256:<hex>`) がある
    - 署名ファイルをアセットと同じ URL 形式 (`https://github.com/GnudMna/clip-refiner/releases/download/{tag}/{asset}.minisig`) で取得できる
 
