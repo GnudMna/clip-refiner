@@ -15,7 +15,7 @@ pub use app_event::{
     OcrEvent, RecordEvent, SelectorEvent, SettingsEvent, UpdateEvent, WebViewEvent, WorkerEvent,
 };
 pub use app_state::AppState;
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) use app_state::{test_app_state, test_app_state_with_persistence};
 pub(crate) use clipboard_session::UndoLookup;
 pub use lock_ext::LockExt;

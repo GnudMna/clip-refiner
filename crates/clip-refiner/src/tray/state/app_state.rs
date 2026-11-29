@@ -353,7 +353,7 @@ impl AppState {
 // テスト用ヘルパー
 // ======================================================================
 /// ユニットテスト用の `AppState` を生成する
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) fn test_app_state() -> AppState {
     test_app_state_inner(false)
 }
@@ -361,7 +361,7 @@ pub(crate) fn test_app_state() -> AppState {
 /// ディスク永続化を有効にしたテスト用 `AppState` を生成する
 ///
 /// `with_temp_config_dir` 内でのみ使うこと
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) fn test_app_state_with_persistence() -> AppState {
     test_app_state_inner(true)
 }
@@ -370,7 +370,7 @@ pub(crate) fn test_app_state_with_persistence() -> AppState {
     clippy::expect_used,
     reason = "テスト専用のため、生成失敗はそのまま panic させる"
 )]
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 fn test_app_state_inner(persist_config: bool) -> AppState {
     use tao::event_loop::EventLoopBuilder;
     use tao::platform::windows::EventLoopBuilderExtWindows;

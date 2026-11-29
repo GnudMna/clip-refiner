@@ -263,7 +263,7 @@ impl OneshotIpcResponse {
     ///
     /// # Returns
     /// * `bool` - `Error` 以外なら `true`
-    #[cfg(any(test, feature = "test-helpers", debug_assertions))]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn is_success(&self) -> bool {
         !matches!(self.status, OneshotIpcStatus::Error)
     }

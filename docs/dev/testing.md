@@ -21,7 +21,7 @@ cargo test --test flow settings_shared_logic::
 cargo test --test flow selector_logic::
 
 # core をテキスト変換のみ (feature なし) で検証
-cargo test -p clip-refiner-core --no-default-features --all-targets
+cargo test -p clip-refiner-core --no-default-features --all-targets --features test-helpers
 
 # ライブラリ API のドキュメントを生成
 cargo doc -p clip-refiner-core --no-deps --open
@@ -123,7 +123,7 @@ OCR オーバーレイは WebView ではない (Win32 レイヤードウィン�
 
 ## テスト用ヘルパー (`test_helpers`)
 
-`clip_refiner::test_helpers` はデバッグビルド、`cargo test` 実行時、または `test-helpers` feature 有効時に利用可能 (feature `app` が必要)。リリースビルドで Clippy・テスト・ドキュメントテストを走らせる場合は `--features test-helpers` を付ける (`cargo test --release --all-targets --features test-helpers` も通る)。テスト専用の公開シンボル (`ipc::ClientError` など) も同じ条件に限定し、通常のリリースビルドでは未使用警告を出さない。
+`clip_refiner::test_helpers` は `cargo test` 実行時、または `test-helpers` feature 有効時にのみ利用可能 (debug ビルドでも feature なしでは無効で、release と同じ経路を通る) (feature `app` が必要)。リリースビルドで Clippy・テスト・ドキュメントテストを走らせる場合は `--features test-helpers` を付ける (`cargo test --release --all-targets --features test-helpers` も通る)。テスト専用の公開シンボル (`ipc::ClientError` など) も同じ条件に限定し、通常のリリースビルドでは未使用警告を出さない。
 
 | モジュール | 所在 | 内容 |
 | :--- | :--- | :--- |
@@ -370,14 +370,14 @@ $env:CLIP_REFINER_COVERAGE = '1'; ./scripts/windows/check.ps1
 | 8 | テスト (doctest 含む。`-Coverage` 時は `cargo llvm-cov`) | `cargo test --all-targets --features test-helpers` ほか |
 | 9 | WebView E2E (`-SkipE2E` / `CLIP_REFINER_SKIP_E2E=1` / GUI セッションなしでスキップ) | `cargo build --all-targets --features test-helpers` → `npm run test:e2e` |
 
-E2E 用のビルドは対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする (`-p clip-refiner` だけでは dev-dependencies の feature が統合されず、毎回再コンパイルになる。デバッグビルドでは `test-helpers` の有無で挙動は変わらない)。テスト・E2E 用ビルド・カバレッジの cargo は、リンカーがライブラリを開けない一過性の失敗 (`LNK1104`。並列リンク中にウイルス対策ソフトのスキャンと競合して起きると推定) のときだけ 1 回再実行する。判定のため出力を行単位で中継するので、cargo の進捗バーと色は出ない。
+E2E 用のビルドは対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする (`-p clip-refiner` だけでは dev-dependencies の feature が統合されず、毎回再コンパイルになる)。テスト・E2E 用ビルド・カバレッジの cargo は、リンカーがライブラリを開けない一過性の失敗 (`LNK1104`。並列リンク中にウイルス対策ソフトのスキャンと競合して起きると推定) のときだけ 1 回再実行する。判定のため出力を行単位で中継するので、cargo の進捗バーと色は出ない。
 
 個別に実行する場合:
 
 ```powershell
 cargo fmt --check
 cargo clippy --all-targets --features test-helpers -- -D warnings
-cargo clippy -p clip-refiner-core --no-default-features --all-targets -- -D warnings
+cargo clippy -p clip-refiner-core --no-default-features --all-targets --features test-helpers -- -D warnings
 $env:RUSTDOCFLAGS = '-D warnings'; cargo doc --workspace --no-deps --features test-helpers
 $env:RUSTDOCFLAGS = '-D warnings'; cargo doc -p clip-refiner-core --no-default-features --no-deps
 cargo deny check
@@ -391,7 +391,7 @@ npm run knip
 npm run test:ui:coverage
 npm run lint:md
 cargo test --all-targets --features test-helpers
-cargo test -p clip-refiner-core --no-default-features --all-targets
+cargo test -p clip-refiner-core --no-default-features --all-targets --features test-helpers
 cargo test --doc --features test-helpers
 # カバレッジ (任意。coverage.ps1 と同条件)
 cargo llvm-cov --all-targets --features test-helpers --ignore-filename-regex '(^|[/\\])(tests|test_helpers)([/\\]|$)|[/\\][^/\\]*_tests\.rs$|[/\\]tests\.rs$'

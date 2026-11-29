@@ -185,7 +185,7 @@ impl ClipboardSessionState {
     ///
     /// # Returns
     /// * `Option<SecretString>` - 値がある場合は `Some`、ない場合は `None`
-    #[cfg(any(test, feature = "test-helpers", debug_assertions))]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn take_undo_source(&self) -> Option<SecretString> {
         self.undo_text
             .lock_ignore_poison()
@@ -254,7 +254,7 @@ impl ClipboardSessionState {
     ///
     /// # Returns
     /// * `Vec<String>` - 復号済み履歴本文の一覧 (先頭が最新)
-    #[cfg(any(test, feature = "test-helpers", debug_assertions))]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn history_texts(&self) -> Vec<String> {
         (0..self.history_len())
             .filter_map(|i| self.get_history_entry(i).map(|s| s.to_string()))
@@ -319,7 +319,7 @@ impl ClipboardSessionState {
     ///
     /// # Returns
     /// * `Vec<String>` - 復号済み連続記録本文の一覧 (先頭がキュー先頭)
-    #[cfg(any(test, feature = "test-helpers", debug_assertions))]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn continuous_record_texts(&self) -> Vec<String> {
         (0..self.continuous_record_len())
             .filter_map(|i| self.get_continuous_record_entry(i).map(|s| s.to_string()))

@@ -80,7 +80,7 @@ function Invoke-CargoClippy {
     cargo clippy --locked --all-targets --features $script:CargoTestFeatures -- -D warnings
     Assert-LastExitCode -CommandLabel 'cargo clippy'
 
-    cargo clippy --locked -p clip-refiner-core --no-default-features --all-targets -- -D warnings
+    cargo clippy --locked -p clip-refiner-core --no-default-features --all-targets --features test-helpers -- -D warnings
     Assert-LastExitCode -CommandLabel 'cargo clippy -p clip-refiner-core --no-default-features'
 }
 
@@ -115,7 +115,7 @@ function Invoke-CargoTest {
     )
 
     Invoke-CargoWithLinkRetry -CommandLabel 'cargo test -p clip-refiner-core --no-default-features' -CargoArgs @(
-        'test', '--locked', '-p', 'clip-refiner-core', '--no-default-features', '--all-targets'
+        'test', '--locked', '-p', 'clip-refiner-core', '--no-default-features', '--all-targets', '--features', 'test-helpers'
     )
 
     if ($IncludeDocTests) {
@@ -182,7 +182,6 @@ function Invoke-CargoBench {
 #
 # 対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする。
 # `-p clip-refiner` だけでは dev-dependencies の feature が統合されず、依存クレートの構成がずれる
-# (デバッグビルドでは `test-helpers` の有無で挙動は変わらない)
 function Invoke-CargoBuild {
     [CmdletBinding()]
     param()

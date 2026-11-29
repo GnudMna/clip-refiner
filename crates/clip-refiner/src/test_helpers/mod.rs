@@ -11,51 +11,51 @@
 
 mod harness;
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 mod settings;
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 mod js_runner;
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 mod platform;
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 mod tray;
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 mod worker;
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 mod ipc;
 
 pub use clip_refiner_core::config::MonitorMode;
 pub use clip_refiner_core::test_helpers::{InMemoryTextClipboard, with_temp_config_dir};
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub use crate::ipc::{
     ClientError, OneshotIpcResponse, OneshotIpcServer, OneshotIpcStatus, OneshotProcessResult,
 };
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub use crate::tray::worker::{ClipboardCommand, ClipboardWorkerHandle};
 pub use harness::ClipboardHarness;
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub use ipc::{
     process_oneshot_via_pipe, send_raw_oneshot_line, spawn_oneshot_stub_responder,
     start_oneshot_ipc_for_test, start_oneshot_ipc_with_read_timeout_for_test,
     unique_oneshot_pipe_name, wait_for_oneshot_pipe,
 };
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub use js_runner::{run_js_test_script, run_typescript_check};
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub use platform::{
     assert_test_hotkeys_register, query_autostart_enabled, query_webview2_runtime_available,
 };
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub use settings::SettingsTestContext;
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub use tray::TrayTestContext;
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub use worker::{
     is_worker_alive, set_worker_alive, set_worker_recovery_pending, stub_worker,
     test_app_state_arc, test_tray_menu, wait_until_worker_alive, with_clipboard_worker_spawn_lock,
