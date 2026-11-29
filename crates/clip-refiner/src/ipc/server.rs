@@ -43,6 +43,8 @@ use crate::tray::worker::ClipboardWorkerHandle;
 const WORKER_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// 接続から要求 1 行を受け取り終えるまでの上限
 pub(crate) const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// 応答 1 件をクライアントへ書き終えるまでの上限
+const RESPONSE_WRITE_TIMEOUT: Duration = WORKER_REPLY_TIMEOUT;
 /// パイプ入出力バッファサイズ
 const PIPE_BUFFER_SIZE: u32 = 64 * 1024;
 /// 同時に処理する接続数の上限
@@ -311,7 +313,7 @@ fn overlapped_io(
             if timed_out && is_win32_error(&err, ERROR_OPERATION_ABORTED.0) {
                 Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "要求の受信が期限を超えた",
+                    "パイプ入出力が期限を超えた",
                 ))
             } else {
                 Err(err)
@@ -375,17 +377,42 @@ impl Read for DeadlineReader<'_> {
     }
 }
 
-/// overlapped パイプへ書き込むライター
-struct PipeWriter<'a>(&'a File);
+/// 期限までに書ける分だけを書き込むパイプライター
+///
+/// クライアントが読まずにバッファが埋まった場合も、期限を過ぎると `TimedOut` を返し、
+/// 接続スレッドが処理枠を占有し続けないようにする
+struct PipeWriter<'a> {
+    /// 接続済みのパイプ
+    pipe: &'a File,
+    /// 書き込みを打ち切る時刻
+    deadline: Instant,
+}
+
+impl<'a> PipeWriter<'a> {
+    /// 現在時刻から `timeout` 後を期限とするライターを作る
+    ///
+    /// # Arguments
+    /// * `pipe` - 接続済みのパイプ
+    /// * `timeout` - 書き込み全体の上限
+    ///
+    /// # Returns
+    /// * `Self` - 期限付きライター
+    fn new(pipe: &'a File, timeout: Duration) -> Self {
+        Self {
+            pipe,
+            deadline: Instant::now() + timeout,
+        }
+    }
+}
 
 impl Write for PipeWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
         }
-        let handle = HANDLE(self.0.as_raw_handle());
+        let handle = HANDLE(self.pipe.as_raw_handle());
         // SAFETY: `buf` は完了まで `overlapped_io` 内で生存し、`handle` は有効なパイプ
-        let written = overlapped_io(self.0, None, |overlapped| unsafe {
+        let written = overlapped_io(self.pipe, Some(self.deadline), |overlapped| unsafe {
             WriteFile(handle, Some(buf), None, Some(overlapped))
         })?;
         Ok(written as usize)
@@ -638,7 +665,7 @@ fn dispatch_request(
 fn write_response(stream: &File, response: &OneshotIpcResponse) -> std::io::Result<()> {
     let body = serde_json::to_string(response)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    let mut writer = PipeWriter(stream);
+    let mut writer = PipeWriter::new(stream, RESPONSE_WRITE_TIMEOUT);
     writeln!(writer, "{body}")?;
     writer.flush()
 }
@@ -723,7 +750,7 @@ mod tests {
             let mut line = String::new();
             reader.read_line(&mut line).expect("read");
             assert_eq!(line.trim(), "ping");
-            let mut writer = PipeWriter(&pipe);
+            let mut writer = PipeWriter::new(&pipe, REQUEST_READ_TIMEOUT);
             writeln!(writer, "pong").expect("write");
             writer.flush().expect("flush");
         });
@@ -823,6 +850,23 @@ mod tests {
             read_line_with_deadline(&server).expect("read"),
             BoundedLine::Eof
         );
+    }
+
+    /// クライアントが読まないまま書き込みがバッファを超えたら期限で `TimedOut` とすること
+    #[test]
+    fn pipe_writer_times_out_when_client_does_not_read() {
+        let (server, _client) = connected_pair("write-stall");
+        // パイプバッファ (64 KiB) を確実に超える量
+        let payload = vec![b'x'; 1024 * 1024];
+
+        let started = Instant::now();
+        let mut writer = PipeWriter::new(&server, SHORT_READ_TIMEOUT);
+        let err = writer.write_all(&payload).expect_err("タイムアウトを期待");
+
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        // 期限を過ぎてから打ち切り、無期限には待たない
+        assert!(started.elapsed() >= SHORT_READ_TIMEOUT);
+        assert!(started.elapsed() < SHORT_READ_TIMEOUT * 10);
     }
 
     /// 送信後に切断した接続でも未読の要求行を読み取れるようにすること
