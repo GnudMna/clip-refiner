@@ -12,8 +12,8 @@ mod tests;
 
 use std::fs::File;
 use std::io::{self, BufReader, Write};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -40,8 +40,6 @@ pub(crate) const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const RESPONSE_WRITE_TIMEOUT: Duration = WORKER_REPLY_TIMEOUT;
 /// 同時に処理する接続数の上限
 const MAX_ACTIVE_CONNECTIONS: u32 = 4;
-/// 処理枠の空きを確認する間隔
-const SLOT_WAIT_INTERVAL: Duration = Duration::from_millis(20);
 /// パイプの作成・接続待ちに失敗してから再試行するまでの間隔
 const PIPE_RETRY_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -51,6 +49,8 @@ const PIPE_RETRY_INTERVAL: Duration = Duration::from_millis(200);
 /// ワンショット IPC サーバーのライフタイム管理
 pub struct OneshotIpcServer {
     stop: Arc<AtomicBool>,
+    /// 処理枠待ちの待受スレッドを停止時に起こすため共有する
+    slots: Arc<ActiveSlots>,
     thread: Option<JoinHandle<()>>,
     pipe_name: String,
 }
@@ -118,6 +118,8 @@ impl OneshotIpcServer {
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
+        let slots = Arc::new(ActiveSlots::new());
+        let loop_slots = Arc::clone(&slots);
         let listen_name = pipe_name.clone();
         let thread = thread::Builder::new()
             .name("clip-refiner-oneshot-ipc".into())
@@ -125,6 +127,7 @@ impl OneshotIpcServer {
                 run_server_loop(
                     &worker,
                     &stop_flag,
+                    &loop_slots,
                     &listen_name,
                     first_instance_only,
                     read_timeout,
@@ -134,14 +137,16 @@ impl OneshotIpcServer {
 
         Ok(Self {
             stop,
+            slots,
             thread: Some(thread),
             pipe_name,
         })
     }
 
-    /// 待受を停止し、ブロッキング中の `ConnectNamedPipe` を解除する
+    /// 待受を停止し、ブロッキング中の `ConnectNamedPipe` と処理枠待ちを解除する
     fn shutdown(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.slots.wake_all();
         // 待受解除用のダミー接続
         let _ = std::fs::OpenOptions::new()
             .read(true)
@@ -181,8 +186,8 @@ impl ActiveConnection {
     ///
     /// # Returns
     /// * `Self` - 破棄時に接続数を戻すガード
-    fn register(pipe: File, active: &Arc<AtomicU32>) -> Self {
-        active.fetch_add(1, Ordering::SeqCst);
+    fn register(pipe: File, active: &Arc<ActiveSlots>) -> Self {
+        active.acquire();
         Self {
             pipe,
             _slot: ActiveSlot(Arc::clone(active)),
@@ -193,11 +198,80 @@ impl ActiveConnection {
 /// 処理中の接続数を 1 つ分占有するガード
 ///
 /// 接続数が 0 になった時点でパイプのインスタンスが残っていないよう、`pipe` より後に破棄する
-struct ActiveSlot(Arc<AtomicU32>);
+struct ActiveSlot(Arc<ActiveSlots>);
 
 impl Drop for ActiveSlot {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.0.release();
+    }
+}
+
+/// 処理中の接続数と、枠が空くのを待つ `Condvar`
+struct ActiveSlots {
+    count: Mutex<u32>,
+    freed: Condvar,
+}
+
+impl ActiveSlots {
+    /// 接続数 0 の状態で生成する
+    fn new() -> Self {
+        Self {
+            count: Mutex::new(0),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// 接続数のロックを取得する (ポイズン時も値をそのまま使う)
+    fn lock(&self) -> MutexGuard<'_, u32> {
+        self.count.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 現在の処理中の接続数を返す
+    fn current(&self) -> u32 {
+        *self.lock()
+    }
+
+    /// 接続数を 1 増やす
+    fn acquire(&self) {
+        *self.lock() += 1;
+    }
+
+    /// 接続数を 1 減らし、待機中の待受スレッドを起こす
+    fn release(&self) {
+        {
+            let mut count = self.lock();
+            *count = count.saturating_sub(1);
+        }
+        self.freed.notify_all();
+    }
+
+    /// 待機中のスレッドを全て起こす
+    ///
+    /// 停止フラグの設定後に呼ぶ。ロックを挟むことで、待機直前の確認との間で起こし損ねない
+    fn wake_all(&self) {
+        drop(self.lock());
+        self.freed.notify_all();
+    }
+
+    /// 処理中の接続数が上限未満になるまで待つ
+    ///
+    /// # Arguments
+    /// * `stop` - 停止要求フラグ
+    ///
+    /// # Returns
+    /// * `bool` - 処理枠が空いた場合は `true`、待機中に停止要求を受けた場合は `false`
+    fn wait_for_free(&self, stop: &AtomicBool) -> bool {
+        let mut count = self.lock();
+        while *count >= MAX_ACTIVE_CONNECTIONS {
+            if stop.load(Ordering::SeqCst) {
+                return false;
+            }
+            count = self
+                .freed
+                .wait(count)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        true
     }
 }
 
@@ -207,11 +281,11 @@ impl Drop for ActiveSlot {
 fn run_server_loop(
     worker: &Arc<ClipboardWorkerHandle>,
     stop: &AtomicBool,
+    active: &Arc<ActiveSlots>,
     pipe_name: &str,
     first_instance_only: bool,
     read_timeout: Duration,
 ) {
-    let active = Arc::new(AtomicU32::new(0));
     let mut listening: Option<File> = None;
 
     while !stop.load(Ordering::SeqCst) {
@@ -221,7 +295,7 @@ fn run_server_loop(
             // 手持ちがある状態で FIRST_PIPE_INSTANCE を付けると作成が失敗し続ける
             None => match create_pipe_instance_named(
                 pipe_name,
-                should_claim_name(first_instance_only, &active),
+                should_claim_name(first_instance_only, active),
             ) {
                 Ok(pipe) => pipe,
                 Err(err) => {
@@ -244,11 +318,11 @@ fn run_server_loop(
             continue;
         }
 
-        if stop.load(Ordering::SeqCst) || !wait_for_free_slot(&active, stop) {
+        if stop.load(Ordering::SeqCst) || !wait_for_free_slot(active, stop) {
             break;
         }
 
-        let connection = ActiveConnection::register(pipe, &active);
+        let connection = ActiveConnection::register(pipe, active);
         // 接続を保持している間に次の待受インスタンスを作る (FIRST_PIPE_INSTANCE は付けない)
         listening = match create_pipe_instance_named(pipe_name, false) {
             Ok(next) => Some(next),
@@ -271,11 +345,11 @@ fn run_server_loop(
 ///
 /// # Returns
 /// * `bool` - 手持ちインスタンスが無く、先取り防止が有効な場合は `true`
-fn should_claim_name(first_instance_only: bool, active: &AtomicU32) -> bool {
-    first_instance_only && active.load(Ordering::SeqCst) == 0
+fn should_claim_name(first_instance_only: bool, active: &ActiveSlots) -> bool {
+    first_instance_only && active.current() == 0
 }
 
-/// 処理中の接続数が上限未満になるまで待つ
+/// 処理中の接続数が上限未満になるまでイベントで待つ
 ///
 /// # Arguments
 /// * `active` - 処理中の接続数
@@ -283,14 +357,8 @@ fn should_claim_name(first_instance_only: bool, active: &AtomicU32) -> bool {
 ///
 /// # Returns
 /// * `bool` - 処理枠が空いた場合は `true`、待機中に停止要求を受けた場合は `false`
-fn wait_for_free_slot(active: &AtomicU32, stop: &AtomicBool) -> bool {
-    while active.load(Ordering::SeqCst) >= MAX_ACTIVE_CONNECTIONS {
-        if stop.load(Ordering::SeqCst) {
-            return false;
-        }
-        thread::sleep(SLOT_WAIT_INTERVAL);
-    }
-    true
+fn wait_for_free_slot(active: &ActiveSlots, stop: &AtomicBool) -> bool {
+    active.wait_for_free(stop)
 }
 
 /// 接続済みクライアントを専用スレッドで処理する

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, DIB_RGB_COLORS,
     GetDIBits, RGBQUAD, SRCCOPY, SelectObject,
@@ -24,6 +25,15 @@ pub(crate) fn virtual_screen_bounds() -> (i32, i32, u32, u32) {
         let height = u32::try_from(GetSystemMetrics(SM_CYVIRTUALSCREEN)).unwrap_or(0);
         (x, y, width, height)
     }
+}
+
+/// DWM の次の合成が完了するまで待つ
+///
+/// ウィンドウ破棄の直後に呼び、画面から消えた状態をキャプチャへ反映させる
+/// DWM が無効などで失敗した場合は待たずに戻る
+pub(crate) fn wait_for_composition() {
+    // SAFETY: 引数を取らず、呼び出しスレッドを DWM の合成完了まで待たせるだけの API
+    let _ = unsafe { DwmFlush() };
 }
 
 /// 指定矩形の画面領域を RGBA 画像として取得する

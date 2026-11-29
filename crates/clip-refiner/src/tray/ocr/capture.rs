@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -12,11 +12,17 @@ use tao::event_loop::EventLoopProxy;
 
 use crate::platform::ocr;
 use crate::platform::ocr_overlay::OverlayWindow;
-use crate::platform::screen_capture::{ScreenRect, capture_screen_region};
+use crate::platform::screen_capture::{ScreenRect, capture_screen_region, wait_for_composition};
 use crate::tray::dispatch;
 use crate::tray::event::dispatch_ocr_result;
 use crate::tray::state::{AppEvent, LockExt, OcrEvent};
 use crate::tray::worker::ClipboardWorkerHandle;
+
+// ======================================================================
+// 定数
+// ======================================================================
+/// オーバーレイの破棄完了を待つ上限 (破棄イベントが届かない場合の保険)
+const OVERLAY_CLOSE_WAIT_LIMIT: Duration = Duration::from_millis(500);
 
 // ======================================================================
 // OCR ジョブ制御
@@ -28,6 +34,10 @@ use crate::tray::worker::ClipboardWorkerHandle;
 struct OcrJobGate {
     generation: AtomicU64,
     slot: Mutex<()>,
+    /// オーバーレイの破棄待ちか。選択確定で `true`、破棄完了で `false` になる
+    overlay_closing: Mutex<bool>,
+    /// `overlay_closing` が `false` になったことの通知
+    overlay_closed: Condvar,
 }
 
 impl OcrJobGate {
@@ -39,7 +49,36 @@ impl OcrJobGate {
         Self {
             generation: AtomicU64::new(0),
             slot: Mutex::new(()),
+            overlay_closing: Mutex::new(false),
+            overlay_closed: Condvar::new(),
         }
+    }
+
+    /// オーバーレイの破棄待ちに入る
+    ///
+    /// 選択確定時、破棄を依頼する前に呼ぶ
+    fn begin_overlay_close(&self) {
+        *self.overlay_closing.lock_ignore_poison() = true;
+    }
+
+    /// オーバーレイが破棄されたことを待機中のジョブへ通知する
+    fn finish_overlay_close(&self) {
+        *self.overlay_closing.lock_ignore_poison() = false;
+        self.overlay_closed.notify_all();
+    }
+
+    /// オーバーレイの破棄完了を待つ
+    ///
+    /// 破棄イベントが届かない場合に備え、上限で打ち切る
+    ///
+    /// # Arguments
+    /// * `limit` - 待機の上限
+    fn wait_overlay_closed(&self, limit: Duration) {
+        let guard = self.overlay_closing.lock_ignore_poison();
+        let _ = self
+            .overlay_closed
+            .wait_timeout_while(guard, limit, |closing| *closing)
+            .unwrap_or_else(PoisonError::into_inner);
     }
 
     /// 新しいジョブを開始し、その世代番号を返す
@@ -129,6 +168,8 @@ impl OcrCaptureWindow {
                 let worker = Arc::clone(&worker);
                 let job_gate = Arc::clone(&job_gate);
                 let generation = job_gate.begin_job();
+                // ジョブ側が破棄完了を待てるよう、破棄を依頼する前に待機状態へ入れる
+                job_gate.begin_overlay_close();
                 std::thread::spawn(move || {
                     run_capture_and_ocr(screen_rect, &worker, &job_gate, generation);
                 });
@@ -177,6 +218,7 @@ impl OcrCaptureWindow {
         {
             overlay.hide();
         }
+        self.job_gate.finish_overlay_close();
     }
 
     /// オーバーレイが表示中かどうか
@@ -226,7 +268,9 @@ fn run_capture_and_ocr(
     gate: &OcrJobGate,
     generation: u64,
 ) {
-    std::thread::sleep(Duration::from_millis(50));
+    gate.wait_overlay_closed(OVERLAY_CLOSE_WAIT_LIMIT);
+    // 破棄後も画面合成が追いつくまで表示が残るため、合成の完了まで待つ
+    wait_for_composition();
     if !gate.is_current(generation) {
         crate::log_info!("新しい OCR 要求によりキャプチャ前のジョブを破棄");
         return;
@@ -363,6 +407,36 @@ mod tests {
             ClipboardCommand::SetOcrText(text) => assert_eq!(text.to_string(), "fresh"),
             other => panic!("unexpected command: {other:?}"),
         }
+    }
+
+    /// 破棄待ちの間はジョブが待機し、破棄完了の通知で上限より早く戻ること
+    #[test]
+    fn wait_overlay_closed_returns_on_notification() {
+        let gate = Arc::new(OcrJobGate::new());
+        gate.begin_overlay_close();
+
+        let gate_thread = Arc::clone(&gate);
+        let handle = thread::spawn(move || {
+            let started = std::time::Instant::now();
+            gate_thread.wait_overlay_closed(Duration::from_secs(10));
+            started.elapsed()
+        });
+        gate.finish_overlay_close();
+
+        let elapsed = handle.join().expect("待機スレッドが完了する");
+        assert!(elapsed < Duration::from_secs(5));
+    }
+
+    /// 破棄待ちでなければ待たずに戻り、通知が無い場合は上限で打ち切ること
+    #[test]
+    fn wait_overlay_closed_respects_limit() {
+        let gate = OcrJobGate::new();
+        // 破棄待ちでない場合は即座に戻る
+        gate.wait_overlay_closed(Duration::from_secs(10));
+
+        // 通知が来ない場合は上限で戻る
+        gate.begin_overlay_close();
+        gate.wait_overlay_closed(Duration::from_millis(20));
     }
 
     /// スロット保持中に次世代が始まると待ち後の旧ジョブを破棄すること

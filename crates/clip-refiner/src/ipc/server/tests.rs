@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,7 +9,7 @@ use super::super::protocol::{BoundedLine, read_bounded_line};
 use super::overlapped::{DeadlineReader, PipeWriter};
 use super::pipe::{connect_pipe, create_pipe_instance_named};
 use super::{
-    MAX_ACTIVE_CONNECTIONS, OneshotIpcServer, REQUEST_READ_TIMEOUT, should_claim_name,
+    ActiveSlots, MAX_ACTIVE_CONNECTIONS, OneshotIpcServer, REQUEST_READ_TIMEOUT, should_claim_name,
     wait_for_free_slot,
 };
 use crate::test_helpers::{stub_worker, test_app_state_arc, wait_for_oneshot_pipe};
@@ -100,10 +100,19 @@ fn owner_only_pipe_allows_same_user_connect() {
     server.join().expect("server join");
 }
 
+/// 指定数の処理枠を埋めた `ActiveSlots` を作る
+fn slots_with(count: u32) -> ActiveSlots {
+    let slots = ActiveSlots::new();
+    for _ in 0..count {
+        slots.acquire();
+    }
+    slots
+}
+
 /// 処理枠に空きがあれば待たずに `true` を返すこと
 #[test]
 fn wait_for_free_slot_returns_true_when_below_limit() {
-    let active = AtomicU32::new(MAX_ACTIVE_CONNECTIONS - 1);
+    let active = slots_with(MAX_ACTIVE_CONNECTIONS - 1);
     let stop = AtomicBool::new(false);
     assert!(wait_for_free_slot(&active, &stop));
 }
@@ -111,8 +120,8 @@ fn wait_for_free_slot_returns_true_when_below_limit() {
 /// 手持ちインスタンスが無く先取り防止が有効なときだけ名前を確保すること
 #[test]
 fn should_claim_name_only_without_held_instances() {
-    let idle = AtomicU32::new(0);
-    let busy = AtomicU32::new(1);
+    let idle = slots_with(0);
+    let busy = slots_with(1);
     assert!(should_claim_name(true, &idle));
     assert!(!should_claim_name(true, &busy));
     assert!(!should_claim_name(false, &idle));
@@ -121,9 +130,42 @@ fn should_claim_name_only_without_held_instances() {
 /// 処理枠が埋まったまま停止要求を受けたら `false` を返すこと
 #[test]
 fn wait_for_free_slot_returns_false_on_stop() {
-    let active = AtomicU32::new(MAX_ACTIVE_CONNECTIONS);
+    let active = slots_with(MAX_ACTIVE_CONNECTIONS);
     let stop = AtomicBool::new(true);
     assert!(!wait_for_free_slot(&active, &stop));
+}
+
+/// 枠が埋まって待機中に解放されると、待たされていた側が `true` で戻ること
+#[test]
+fn wait_for_free_slot_wakes_when_slot_released() {
+    let active = Arc::new(slots_with(MAX_ACTIVE_CONNECTIONS));
+    let stop = Arc::new(AtomicBool::new(false));
+
+    let waiter = {
+        let active = Arc::clone(&active);
+        let stop = Arc::clone(&stop);
+        thread::spawn(move || wait_for_free_slot(&active, &stop))
+    };
+    active.release();
+
+    assert!(waiter.join().expect("待機スレッドが完了する"));
+}
+
+/// 枠が埋まって待機中に停止要求と起床を受けると、待機側が `false` で戻ること
+#[test]
+fn wait_for_free_slot_wakes_on_stop() {
+    let active = Arc::new(slots_with(MAX_ACTIVE_CONNECTIONS));
+    let stop = Arc::new(AtomicBool::new(false));
+
+    let waiter = {
+        let active = Arc::clone(&active);
+        let stop = Arc::clone(&stop);
+        thread::spawn(move || wait_for_free_slot(&active, &stop))
+    };
+    stop.store(true, Ordering::SeqCst);
+    active.wake_all();
+
+    assert!(!waiter.join().expect("待機スレッドが完了する"));
 }
 
 /// 期限内に届いた要求行を読み取れるようにすること
