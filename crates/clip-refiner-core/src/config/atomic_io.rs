@@ -72,7 +72,7 @@ pub(super) fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> io::Result<()
 ///
 /// # Errors
 /// 一時ファイル作成・書き込み・リネームのいずれかに失敗した場合
-pub(super) fn write_text_atomically(path: &Path, content: &str) -> io::Result<()> {
+pub fn write_text_atomically(path: &Path, content: &str) -> io::Result<()> {
     write_bytes_atomically(path, content.as_bytes())
 }
 

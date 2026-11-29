@@ -34,6 +34,8 @@ pub use crate::consts::CONFIG_VERSION;
 #[cfg(feature = "config")]
 pub use crate::error::ConfigError;
 #[cfg(feature = "config")]
+pub use atomic_io::write_text_atomically;
+#[cfg(feature = "config")]
 pub use migrate::format_unsupported_config_version_message;
 #[cfg(all(
     feature = "config",
