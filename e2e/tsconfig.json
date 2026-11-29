@@ -1,0 +1,11 @@
+{
+    "extends": "../tsconfig.base.json",
+    "compilerOptions": {
+        "outDir": "../node_modules/.cache/tsc/e2e",
+        "tsBuildInfoFile": "../node_modules/.cache/tsc/e2e.tsbuildinfo",
+        "lib": ["es2024", "dom"],
+        "types": ["node"]
+    },
+    "include": ["**/*.ts"],
+    "references": [{ "path": "../crates/clip-refiner/src/ui" }]
+}

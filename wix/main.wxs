@@ -1,0 +1,238 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!--
+  ClipRefiner MSI インストーラー定義 (cargo-wix / WiX Toolset v3)
+
+  CPU アーキテクチャは cargo-wix の -t (target) で決まる (x86_64-pc-windows-msvc)
+
+  インストール先: %LOCALAPPDATA%\ClipRefiner
+  ブランド画像: wix/Banner.bmp (493x58), wix/Dialog.bmp (493x312, 左装飾+右白)
+                scripts/windows/generate-wix-assets.ps1 で再生成可能
+  ライセンス:   LICENSE をインストール先に同梱する (MIT License は同意を要しないため同意画面は出さない)
+  同梱文書:     THIRD_PARTY_NOTICES (scripts/common/generate-third-party-notices.* で生成)
+                docs\ 利用者向けドキュメント (mdBook の HTML。ComponentGroup UserDocs は
+                scripts/common/build-user-docs.ps1 が target/wix/user-docs.wxs に生成する)
+-->
+
+<Wix xmlns='http://schemas.microsoft.com/wix/2006/wi'>
+
+    <Product
+        Id='*'
+        Name='ClipRefiner'
+        UpgradeCode='A3C8E2F1-9B4D-4E7A-8C1F-2D5E6A9B0C3D'
+        Manufacturer='GnudMna'
+        Language='1041'
+        Codepage='932'
+        Version='$(var.Version)'>
+
+        <Package Id='*'
+            Keywords='Installer'
+            Description='クリップボードのテキストを加工するツール'
+            Manufacturer='GnudMna'
+            InstallerVersion='500'
+            Languages='1041'
+            Compressed='yes'
+            InstallScope='perUser'
+            SummaryCodepage='932'
+            />
+
+        <MajorUpgrade
+            Schedule='afterInstallInitialize'
+            AllowSameVersionUpgrades='yes'
+            DowngradeErrorMessage='[ProductName] の新しいバージョンが既にインストールされています。セットアップを終了します。'/>
+
+        <Media Id='1' Cabinet='media1.cab' EmbedCab='yes' DiskPrompt='CD-ROM #1'/>
+        <Property Id='DiskPrompt' Value='ClipRefiner インストール'/>
+
+        <Directory Id='TARGETDIR' Name='SourceDir'>
+            <Directory Id='LocalAppDataFolder'>
+                <Directory Id='APPLICATIONFOLDER' Name='ClipRefiner'>
+
+                    <Component Id='License' Guid='A8C3E1F2-4B5D-4E6A-9C1F-2D5E6A9B0C4E'>
+                        <File Id='LicenseFile' Name='LICENSE' DiskId='1' Source='LICENSE'/>
+                        <RegistryValue Root='HKCU' Key='Software\GnudMna\ClipRefiner' Name='license' Type='integer' Value='1' KeyPath='yes'/>
+                    </Component>
+
+                    <Component Id='ThirdPartyNotices' Guid='F3A8C2E1-6D4B-4A9F-8E2C-1B5D7A0E3F6C'>
+                        <File Id='ThirdPartyNoticesFile' Name='THIRD_PARTY_NOTICES' DiskId='1' Source='THIRD_PARTY_NOTICES'/>
+                        <RegistryValue Root='HKCU' Key='Software\GnudMna\ClipRefiner' Name='third_party_notices' Type='integer' Value='1' KeyPath='yes'/>
+                    </Component>
+
+                    <Directory Id='DocsDir' Name='docs'/>
+
+                    <Directory Id='Bin' Name='bin'>
+                        <Component Id='Path' Guid='B7D1F4A2-6E8C-4B9F-A3D2-1C4E7F8A9B0D'>
+                            <Environment
+                                Id='PATH'
+                                Name='PATH'
+                                Value='[Bin]'
+                                Permanent='no'
+                                Part='last'
+                                Action='set'
+                                System='no'/>
+                            <RegistryValue Root='HKCU' Key='Software\GnudMna\ClipRefiner' Name='path' Type='integer' Value='1' KeyPath='yes'/>
+                        </Component>
+                        <Component Id='binary0' Guid='C4E8F2A1-7D3B-4F9E-B2C5-6A8D0E3F1B7C'>
+                            <File
+                                Id='exe0'
+                                Name='ClipRefiner.exe'
+                                DiskId='1'
+                                Source='$(var.CargoTargetBinDir)\ClipRefiner.exe'/>
+                            <RemoveFolder Id='RemoveBinFolder' Directory='Bin' On='uninstall'/>
+                            <RemoveFolder Id='RemoveApplicationFolder' Directory='APPLICATIONFOLDER' On='uninstall'/>
+                            <RegistryValue Root='HKCU' Key='Software\GnudMna\ClipRefiner' Name='main' Type='integer' Value='1' KeyPath='yes'/>
+                        </Component>
+                        <Component Id='binary1' Guid='69D3D54B-EBFB-4DF8-800D-B08D5D430C7C'>
+                            <File
+                                Id='exe1'
+                                Name='ClipRefinerUpdater.exe'
+                                DiskId='1'
+                                Source='$(var.CargoTargetBinDir)\ClipRefinerUpdater.exe'/>
+                            <RegistryValue Root='HKCU' Key='Software\GnudMna\ClipRefiner' Name='updater' Type='integer' Value='1' KeyPath='yes'/>
+                        </Component>
+                    </Directory>
+                </Directory>
+            </Directory>
+            <Directory Id='ProgramMenuFolder'>
+                <Directory Id='ApplicationProgramsFolder' Name='ClipRefiner'/>
+            </Directory>
+        </Directory>
+
+        <DirectoryRef Id='APPLICATIONFOLDER'>
+            <Component Id='Autostart' Guid='D2E8A1F3-5C7B-4D9E-A6F2-8B1C0D4E5F6A'>
+                <RegistryValue
+                    Root='HKCU'
+                    Key='Software\Microsoft\Windows\CurrentVersion\Run'
+                    Name='ClipRefiner'
+                    Type='string'
+                    Value='&quot;[Bin]ClipRefiner.exe&quot;'
+                    KeyPath='yes'/>
+            </Component>
+        </DirectoryRef>
+
+        <DirectoryRef Id='ApplicationProgramsFolder'>
+            <Component Id='StartMenuShortcut' Guid='E1F2A3B4-5C6D-4E7F-8A9B-0C1D2E3F4A5B'>
+                <Shortcut
+                    Id='ClipRefinerStartMenuShortcut'
+                    Name='ClipRefiner'
+                    Description='クリップボードのテキストを加工するツール'
+                    Target='[Bin]ClipRefiner.exe'
+                    WorkingDirectory='Bin'
+                    Icon='ProductICO'/>
+                <RemoveFolder Id='RemoveApplicationProgramsFolder' Directory='ApplicationProgramsFolder' On='uninstall'/>
+                <RegistryValue Root='HKCU' Key='Software\GnudMna\ClipRefiner' Name='installed' Type='integer' Value='1' KeyPath='yes'/>
+            </Component>
+            <Component Id='DocsShortcut' Guid='7C2E9A4B-1D3F-4B6E-8A5C-9E0F1B2D3C4A'>
+                <Shortcut
+                    Id='ClipRefinerDocsShortcut'
+                    Name='ClipRefiner ドキュメント'
+                    Description='ClipRefiner の使い方・設定・変換モード'
+                    Target='[DocsDir]index.html'
+                    WorkingDirectory='DocsDir'/>
+                <RegistryValue Root='HKCU' Key='Software\GnudMna\ClipRefiner' Name='docs_shortcut' Type='integer' Value='1' KeyPath='yes'/>
+            </Component>
+        </DirectoryRef>
+
+        <Feature
+            Id='Binaries'
+            Title='アプリケーション'
+            Description='実行ファイルをインストールする'
+            Level='1'
+            ConfigurableDirectory='APPLICATIONFOLDER'
+            AllowAdvertise='no'
+            Display='expand'
+            Absent='disallow'>
+
+            <ComponentRef Id='binary0'/>
+            <ComponentRef Id='binary1'/>
+            <ComponentRef Id='License'/>
+            <ComponentRef Id='ThirdPartyNotices'/>
+            <ComponentRef Id='StartMenuShortcut'/>
+            <ComponentRef Id='DocsShortcut'/>
+            <ComponentGroupRef Id='UserDocs'/>
+
+            <Feature
+                Id='Environment'
+                Title='PATH 環境変数'
+                Description='[ProductName] のインストール先をユーザー PATH 環境変数に追加する。任意の場所から [ProductName] を実行できるようになる'
+                Level='1'
+                Absent='allow'>
+                <ComponentRef Id='Path'/>
+            </Feature>
+
+            <Feature
+                Id='Autostart'
+                Title='ログイン時に自動起動'
+                Description='Windows にログインしたときに [ProductName] を自動的に起動する'
+                Level='1'
+                Absent='allow'>
+                <ComponentRef Id='Autostart'/>
+            </Feature>
+        </Feature>
+
+        <SetProperty Id='ARPINSTALLLOCATION' Value='[APPLICATIONFOLDER]' After='CostFinalize'/>
+
+        <Icon Id='ProductICO' SourceFile='assets/icon.ico'/>
+        <Property Id='ARPPRODUCTICON' Value='ProductICO' />
+        <Property Id='ARPCOMMENTS' Value='クリップボードのテキストをリアルタイムで監視し、指定した形式に自動加工するツール'/>
+
+        <!-- 完了画面の「起動する」チェックボックス (既定でオン)。更新時にアプリが終了したままにならないようにする -->
+        <Property Id='WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT' Value='ClipRefiner を起動する'/>
+        <Property Id='WIXUI_EXITDIALOGOPTIONALCHECKBOX' Value='1'/>
+        <CustomAction
+            Id='LaunchApplication'
+            FileKey='exe0'
+            ExeCommand=''
+            Execute='immediate'
+            Impersonate='yes'
+            Return='asyncNoWait'/>
+
+        <!--
+          WixUI_FeatureTree (WiX v3.14 SDK/wixui/WixUI_FeatureTree.wxs) から LicenseAgreementDlg を除いたもの。
+          初回インストールは WelcomeDlg → CustomizeDlg → VerifyReadyDlg の順に進む
+        -->
+        <UI Id='ClipRefinerUI_FeatureTree'>
+            <TextStyle Id='WixUI_Font_Normal' FaceName='Tahoma' Size='8'/>
+            <TextStyle Id='WixUI_Font_Bigger' FaceName='Tahoma' Size='12'/>
+            <TextStyle Id='WixUI_Font_Title' FaceName='Tahoma' Size='9' Bold='yes'/>
+
+            <Property Id='DefaultUIFont' Value='WixUI_Font_Normal'/>
+            <Property Id='WixUI_Mode' Value='FeatureTree'/>
+
+            <DialogRef Id='ErrorDlg'/>
+            <DialogRef Id='FatalError'/>
+            <DialogRef Id='FilesInUse'/>
+            <DialogRef Id='MsiRMFilesInUse'/>
+            <DialogRef Id='PrepareDlg'/>
+            <DialogRef Id='ProgressDlg'/>
+            <DialogRef Id='ResumeDlg'/>
+            <DialogRef Id='UserExit'/>
+
+            <Publish Dialog='ExitDialog' Control='Finish' Event='EndDialog' Value='Return' Order='999'>1</Publish>
+            <Publish Dialog='ExitDialog' Control='Finish' Event='DoAction' Value='LaunchApplication' Order='999'>WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
+
+            <Publish Dialog='WelcomeDlg' Control='Next' Event='NewDialog' Value='CustomizeDlg'>NOT Installed</Publish>
+            <Publish Dialog='WelcomeDlg' Control='Next' Event='NewDialog' Value='VerifyReadyDlg'>Installed AND PATCH</Publish>
+
+            <Publish Dialog='CustomizeDlg' Control='Back' Event='NewDialog' Value='MaintenanceTypeDlg' Order='1'>Installed</Publish>
+            <Publish Dialog='CustomizeDlg' Control='Back' Event='NewDialog' Value='WelcomeDlg' Order='2'>NOT Installed</Publish>
+            <Publish Dialog='CustomizeDlg' Control='Next' Event='NewDialog' Value='VerifyReadyDlg'>1</Publish>
+
+            <Publish Dialog='VerifyReadyDlg' Control='Back' Event='NewDialog' Value='CustomizeDlg' Order='1'>NOT Installed OR WixUI_InstallMode = "Change"</Publish>
+            <Publish Dialog='VerifyReadyDlg' Control='Back' Event='NewDialog' Value='MaintenanceTypeDlg' Order='2'>Installed AND NOT PATCH</Publish>
+            <Publish Dialog='VerifyReadyDlg' Control='Back' Event='NewDialog' Value='WelcomeDlg' Order='3'>Installed AND PATCH</Publish>
+
+            <Publish Dialog='MaintenanceWelcomeDlg' Control='Next' Event='NewDialog' Value='MaintenanceTypeDlg'>1</Publish>
+
+            <Publish Dialog='MaintenanceTypeDlg' Control='ChangeButton' Event='NewDialog' Value='CustomizeDlg'>1</Publish>
+            <Publish Dialog='MaintenanceTypeDlg' Control='RepairButton' Event='NewDialog' Value='VerifyReadyDlg'>1</Publish>
+            <Publish Dialog='MaintenanceTypeDlg' Control='RemoveButton' Event='NewDialog' Value='VerifyReadyDlg'>1</Publish>
+            <Publish Dialog='MaintenanceTypeDlg' Control='Back' Event='NewDialog' Value='MaintenanceWelcomeDlg'>1</Publish>
+        </UI>
+        <UIRef Id='WixUI_Common'/>
+
+        <WixVariable Id='WixUIBannerBmp' Value='wix\Banner.bmp'/>
+        <WixVariable Id='WixUIDialogBmp' Value='wix\Dialog.bmp'/>
+
+    </Product>
+
+</Wix>
