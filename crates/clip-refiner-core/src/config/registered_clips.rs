@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use super::atomic_io::write_bytes_atomically;
+use super::atomic_io::{remove_file_with_retry, write_bytes_atomically};
 use super::clip_store_key::{clip_store_key, ensure_clip_store_key};
 use super::paths::get_config_dir;
 use super::permissions::restrict_private_file_permissions;
@@ -185,7 +185,7 @@ fn read_registered_clips() -> Result<(Vec<RegisteredClip>, bool)> {
 /// * `Result<RegisteredClipsSaveOutcome>` - 保存・削除した場合は `Saved`、鍵取得失敗で省略した場合は `SkippedKeyUnavailable`
 ///
 /// # Errors
-/// シリアライズ、サイズ上限超過、暗号化、ディレクトリ作成、退避コピー、ファイル書き込みのいずれかに失敗した場合
+/// シリアライズ、サイズ上限超過、暗号化、ディレクトリ作成、退避コピー、ファイル書き込み、空の一覧でのファイル削除のいずれかに失敗した場合
 pub fn save_registered_clips(clips: &[RegisteredClip]) -> Result<RegisteredClipsSaveOutcome> {
     let path = registered_clips_path()?;
     let unloaded = is_clips_file_unloaded(&path);
@@ -193,7 +193,17 @@ pub fn save_registered_clips(clips: &[RegisteredClip]) -> Result<RegisteredClips
         if unloaded {
             tracing::warn!("登録クリップファイルを読み込めていないため、削除せず残す");
         } else if path.is_file() {
-            let _ = fs::remove_file(&path);
+            // 削除に失敗したまま Saved を返すと、再起動で消したはずのクリップが復活する
+            match remove_file_with_retry(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(clips_err(format!(
+                        "登録クリップファイルの削除に失敗: {}: {e}",
+                        path.display()
+                    )));
+                }
+            }
             forget_synced_clips(&path);
         }
         return Ok(RegisteredClipsSaveOutcome::Saved);
@@ -674,6 +684,31 @@ mod tests {
 
             save_registered_clips(&[]).expect("save empty");
             assert!(!path.exists(), "復旧後の空保存で削除されること");
+        });
+    }
+
+    /// 空の一覧での削除に失敗した場合は `Saved` を返さず `Err` にすること
+    ///
+    /// 削除共有なしで開いたハンドルでウイルス対策ソフトなどによる占有を再現する
+    #[cfg(windows)]
+    #[test]
+    fn empty_save_returns_err_when_delete_fails() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        crate::test_helpers::with_temp_config_dir(|| {
+            let clip = registered_clip_from_plain_text("l".into(), "body").expect("enc");
+            save_registered_clips(&[clip]).expect("save");
+            let path = registered_clips_path().expect("path");
+
+            // FILE_SHARE_READ | FILE_SHARE_WRITE (削除共有なし)
+            let _held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0x1 | 0x2)
+                .open(&path)
+                .expect("open");
+
+            assert!(save_registered_clips(&[]).is_err());
+            assert!(path.is_file(), "削除に失敗したファイルが残ること");
         });
     }
 
