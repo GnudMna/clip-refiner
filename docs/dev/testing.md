@@ -327,7 +327,7 @@ cargo test --all-targets --features test-helpers
 cargo test -p clip-refiner-core --no-default-features --all-targets --features test-helpers
 cargo test --doc --features test-helpers
 # カバレッジ (任意。coverage.ps1 と同条件)
-cargo llvm-cov --all-targets --features test-helpers --ignore-filename-regex '(^|[/\\])(tests|test_helpers)([/\\]|$)|[/\\][^/\\]*_tests\.rs$|[/\\]tests\.rs$'
+cargo llvm-cov --all-targets --features test-helpers --ignore-filename-regex '(^|[/\\])(tests|test_helpers)([/\\]|$)|[/\\][^/\\]*_tests\.rs$|[/\\]tests\.rs$' --fail-under-lines 80 --fail-under-functions 82 --fail-under-regions 80
 ```
 
 ### Git フック
@@ -368,7 +368,7 @@ git hook run pre-push
 
 ### Rust カバレッジ (`cargo-llvm-cov`)
 
-ローカルで本番コードのテスト厚みを確認する。CI には組み込まず、必要なときだけ実行する。
+ローカルで本番コードのテスト厚みを確認する。CI には組み込まず、`check.ps1 -Coverage` か本スクリプトで実行する。
 
 前提:
 
@@ -396,7 +396,9 @@ cargo install cargo-llvm-cov --locked
 - UI ロジックテストは `CLIP_REFINER_REQUIRE_NODE=1` で必須化する (`test.ps1` と同様)
 - HTML 出力先は `target/llvm-cov/html/index.html` (`CARGO_TARGET_DIR` 設定時はその配下。Git 管理外)
 
-薄いモジュールを探すときは、要約の低いファイルから HTML の行ハイライトへ進むとよい。しきい値での失敗 (`--fail-under-lines` 等) は設けない。
+薄いモジュールを探すときは、要約の低いファイルから HTML の行ハイライトへ進むとよい。
+
+合計が下限 (行 80% / 関数 82% / 領域 80%) を下回ると失敗する (`--fail-under-lines` / `--fail-under-functions` / `--fail-under-regions`)。CI が無いため、テストの逆行にローカルで気付く仕組みとして、実測より約 5 ポイント緩く置いている。`cargo-llvm-cov` はファイルごとの下限を持たないため、判定は合計だけである。値は `scripts/common/cargo.ps1` の `$script:CoverageFailUnder*` で、実測が上がったら引き上げる。
 
 ### TypeScript リンター (ESLint / Prettier)
 

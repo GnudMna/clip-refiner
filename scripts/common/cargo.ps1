@@ -222,6 +222,13 @@ function Assert-CargoLlvmCovReady {
     }
 }
 
+# カバレッジの下限 (%)。cargo-llvm-cov は全体の合計でのみ判定する。
+# 実測 (2026-11: 行 85% / 関数 87% / 領域 85%) より約 5 ポイント緩く置き、逆行だけを検出する。
+# 実測が上がったら引き上げる (docs/dev/testing.md の「Rust カバレッジ」も更新する)
+$script:CoverageFailUnderLines = 80
+$script:CoverageFailUnderFunctions = 82
+$script:CoverageFailUnderRegions = 80
+
 # テストをカバレッジ計測付きで実行し、レポートを出力する
 #
 # 既定は端末向けテキスト要約。統合テスト・test_helpers・*_tests.rs は集計から除外する。
@@ -243,7 +250,10 @@ function Invoke-CargoLlvmCov {
         '--locked',
         '--all-targets',
         '--features', $script:CargoTestFeatures,
-        '--ignore-filename-regex', $ignoreFilenameRegex
+        '--ignore-filename-regex', $ignoreFilenameRegex,
+        '--fail-under-lines', $script:CoverageFailUnderLines,
+        '--fail-under-functions', $script:CoverageFailUnderFunctions,
+        '--fail-under-regions', $script:CoverageFailUnderRegions
     )
 
     if ($Open) {
