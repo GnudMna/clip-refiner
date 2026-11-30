@@ -13,6 +13,7 @@ use crate::refiner::text_clipboard::{
 pub struct InMemoryTextClipboard {
     text: String,
     html: Option<String>,
+    rtf: Option<String>,
     source_image: Option<(u32, u32, Vec<u8>)>,
     written_image: Option<(u32, u32, Vec<u8>)>,
     image_written_as_file: bool,
@@ -43,6 +44,7 @@ impl InMemoryTextClipboard {
         Self {
             text: text.into(),
             html: None,
+            rtf: None,
             source_image: None,
             written_image: None,
             image_written_as_file: false,
@@ -85,6 +87,22 @@ impl InMemoryTextClipboard {
     pub fn with_html(self, html: impl Into<String>) -> Self {
         Self {
             html: Some(html.into()),
+            ..self
+        }
+    }
+
+    /// RTF 形式を同時に保持するクリップボードを生成する
+    ///
+    /// # Arguments
+    /// * `self` - ベースとなるインメモリクリップボード
+    /// * `rtf` - RTF 文字列
+    ///
+    /// # Returns
+    /// * `Self` - RTF 付きクリップボード
+    #[must_use]
+    pub fn with_rtf(self, rtf: impl Into<String>) -> Self {
+        Self {
+            rtf: Some(rtf.into()),
             ..self
         }
     }
@@ -227,6 +245,7 @@ impl TextClipboard for InMemoryTextClipboard {
         if let Some(copy) = self.external_copy_after_read.take() {
             self.text = copy.text;
             self.html = None;
+            self.rtf = None;
             self.excluded_from_monitoring = copy.excluded_from_monitoring;
             self.change_token += 1;
         }
@@ -242,6 +261,7 @@ impl TextClipboard for InMemoryTextClipboard {
         self.excluded_from_monitoring = false;
         self.text_unavailable = false;
         self.html = None;
+        self.rtf = None;
         self.source_image = None;
         self.change_token += 1;
         Ok(())
@@ -279,6 +299,7 @@ impl ImageClipboard for InMemoryTextClipboard {
         self.text.clear();
         self.text_unavailable = true;
         self.html = None;
+        self.rtf = None;
         self.source_image = Some((width, height, rgba.clone()));
         self.written_image = Some((width, height, rgba));
         self.image_written_as_file = false;
@@ -311,9 +332,17 @@ impl HtmlClipboard for InMemoryTextClipboard {
         self.excluded_from_monitoring = false;
         self.text_unavailable = false;
         self.html = Some(html);
+        self.rtf = None;
         self.source_image = None;
         self.change_token += 1;
         Ok(())
+    }
+
+    fn has_rich_format(&mut self) -> bool {
+        self.html
+            .as_deref()
+            .is_some_and(|html| !html.trim().is_empty())
+            || self.rtf.is_some()
     }
 
     fn set_excluded_html(

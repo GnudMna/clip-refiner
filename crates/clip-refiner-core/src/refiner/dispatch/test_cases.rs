@@ -101,6 +101,7 @@ pub(super) const FIXED_CASES: &[(RefineMode, &str, &str)] = &[
         "<p><strong>bold</strong></p>",
         "**bold**",
     ),
+    (RefineMode::ToPlainText, "abc", "abc"),
     (
         RefineMode::ExcelToMarkdown,
         "A\tB\n1\t2",

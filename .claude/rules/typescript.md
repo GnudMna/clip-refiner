@@ -14,7 +14,7 @@ WebView UI (`crates/clip-refiner/src/ui/`)・Node.js テスト・ビルドスク
 ## バンドル
 
 - `*.bundle.js` は esbuild の生成物のため直接編集しない。ソースを変えたら再生成し、同じコミットに含める (`tests/flow/ui_bundle.rs` が再生成忘れを検出する)
-- Claude Code では `src/ui/` の `.ts` を編集するたびに PostToolUse フックが `npm run build:ui` を実行する。フックがエラーを返したらビルドエラーを直す。複数ファイルにまたがる変更の途中で出たエラーは、変更を終えてから再確認すればよい
+- Claude Code では応答の終了時に Stop フックが、`src/ui/` に未コミットの `.ts` 変更があれば `npm run build:ui` を 1 回実行する (編集のたびには実行しない)。フックがエラーを返したらビルドエラーを直す (差し戻し後の再停止でも失敗が残る場合は、無限ループを避けるため警告だけ出して終了する)
 - 新しいエントリや入力を足すときは `scripts/common/build-ui.ts` の `bundles` に追加する
 
 ## HTML の組み立て
@@ -57,7 +57,7 @@ WebView UI (`crates/clip-refiner/src/ui/`)・Node.js テスト・ビルドスク
 
 ## 完了前の確認
 
-UI のバンドルはフックが再生成するため、手動では次を確認する (フックが無い環境では先に `npm run build:ui` を実行する)。
+UI のバンドルは Stop フックが応答の終了時に再生成するため、作業の途中で確認するときは先に `npm run build:ui` を実行してから次を確認する。
 
 ```powershell
 npm run lint

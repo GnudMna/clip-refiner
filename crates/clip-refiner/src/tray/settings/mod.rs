@@ -17,7 +17,7 @@ pub(crate) use apply::{
     refresh_settings_window_after_external_reload,
 };
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) mod test_support {
     pub(crate) use super::apply::apply_settings_patch_without_ui;
     pub(crate) use super::ipc::{

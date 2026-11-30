@@ -21,7 +21,7 @@ cargo test --test flow settings_shared_logic::
 cargo test --test flow selector_logic::
 
 # core をテキスト変換のみ (feature なし) で検証
-cargo test -p clip-refiner-core --no-default-features --all-targets
+cargo test -p clip-refiner-core --no-default-features --all-targets --features test-helpers
 
 # ライブラリ API のドキュメントを生成
 cargo doc -p clip-refiner-core --no-deps --open
@@ -60,7 +60,7 @@ UI ロジックテストと Rust ↔ JS の型テスト (`webview_contract_tests
 | `license_ui` | 設定ウィンドウの情報タブ (`panels.ts`) に載せた著作権表記とライセンス形態が `LICENSE` 冒頭と一致することを検証 (`LICENSE` だけ更新した取り残しを検出。Node.js 不要) |
 | `architecture_doc` | `docs/dev/architecture.md` の構成図・基準ディレクトリ付きの表・バッククォート内のパスが実在することを検証 (移動・改名後の記述の取り残しを検出) |
 | `oneshot` | ワンショット相当のパイプライン加工・常駐委譲時の監視エコー回避 |
-| `oneshot_ipc` | 実名前付きパイプ IPC の往復 (加工成功 / 変更なし / 正規表現上書き / 複数ステッププリセット / 空パイプライン / 不正 JSON / ワーカー停止 / 過大要求 / 連続委譲 / 無応答接続の並行 / 同時処理上限からの回復 / 読み取り期限による無応答・途中送信接続の切断)。パイプ ACL の同一ユーザー接続は `ipc/server.rs` ユニットでも検証 |
+| `oneshot_ipc` | 実名前付きパイプ IPC の往復 (加工成功 / 変更なし / 正規表現上書き / 複数ステッププリセット / 空パイプライン / 不正 JSON / ワーカー停止 / 過大要求 / 連続委譲 / 無応答接続の並行 / 同時処理上限からの回復 / 読み取り期限による無応答・途中送信接続の切断)。パイプ ACL の同一ユーザー接続は `ipc/server/tests.rs` ユニットでも検証 |
 
 ### モジュール内のユニットテスト
 
@@ -123,7 +123,7 @@ OCR オーバーレイは WebView ではない (Win32 レイヤードウィン�
 
 ## テスト用ヘルパー (`test_helpers`)
 
-`clip_refiner::test_helpers` はデバッグビルド、`cargo test` 実行時、または `test-helpers` feature 有効時に利用可能 (feature `app` が必要)。リリースビルドで Clippy・テスト・ドキュメントテストを走らせる場合は `--features test-helpers` を付ける (`cargo test --release --all-targets --features test-helpers` も通る)。テスト専用の公開シンボル (`ipc::ClientError` など) も同じ条件に限定し、通常のリリースビルドでは未使用警告を出さない。
+`clip_refiner::test_helpers` は `cargo test` 実行時、または `test-helpers` feature 有効時にのみ利用可能 (debug ビルドでも feature なしでは無効で、release と同じ経路を通る) (feature `app` が必要)。リリースビルドで Clippy・テスト・ドキュメントテストを走らせる場合は `--features test-helpers` を付ける (`cargo test --release --all-targets --features test-helpers` も通る)。テスト専用の公開シンボル (`ipc::ClientError` など) も同じ条件に限定し、通常のリリースビルドでは未使用警告を出さない。
 
 | モジュール | 所在 | 内容 |
 | :--- | :--- | :--- |
@@ -136,6 +136,11 @@ OCR オーバーレイは WebView ではない (Win32 レイヤードウィン�
 ### `ClipboardHarness`
 
 監視ループ (`handle_clipboard_update`) とワーカーコマンド (`handle_command`) を、OS クリップボードなしで横断検証するハーネス。`InMemoryTextClipboard` と `AppState` (テスト用初期化) を束ね、本番と同じ処理関数を直接呼び出す。
+
+ビルダー (`with_*`)・監視ループ経路 (`run_monitor_update` など)・ワーカーコマンド経路 (`process_mode` / `undo` など。メソッドは `ClipboardCommand` の各コマンドに対応する)・検証用アクセサの一覧と引数・戻り値は、`crates/clip-refiner/src/test_helpers/harness.rs` の rustdoc を参照する (`cargo doc --features test-helpers --open`)。ここには使い方の要点だけを置く。
+
+- 戻り値 `bool` の監視メソッドは、加工が実行されたか (`handle_clipboard_update` と同じ) を返す
+- 外部コピーの模倣は `replace_clipboard` / `reset_clipboard`、加工中の割り込みコピーは `with_external_copy_after_read` を使う
 
 ```rust
 use clip_refiner::test_helpers::ClipboardHarness;
@@ -151,94 +156,19 @@ harness.undo();
 assert_eq!(harness.clipboard_text(), "  hello  ");
 ```
 
-#### ビルダー (設定の事前セット)
-
-| メソッド | 用途 |
-| :--- | :--- |
-| `with_html` | クリップボードに置く HTML 形式 (`html-to-markdown` の入力) |
-| `with_external_copy_after_read` | 本文の読み取り直後に別の内容がコピーされた状況 (加工中の割り込みコピー) |
-| `with_mode` | 監視・手動加工のデフォルトモード |
-| `with_pipeline` | 監視時の加工パイプライン |
-| `with_history` | 履歴の有効・無効 |
-| `with_continuous_record` | 連続記録の有効・無効 |
-| `with_monitor_mode` | `MonitorMode::Polling` / `Event` |
-
-#### 監視ループ経路
-
-| メソッド | 本番の対応 |
-| :--- | :--- |
-| `run_monitor_update(event_driven)` | 監視ループ 1 ティック (`event_driven` は OS イベント有無) |
-| `run_configured_monitor_update()` | 設定の `monitor_mode` に応じた `event_driven` で実行 |
-| `replace_clipboard` / `reset_clipboard` | 外部コピー・クリップボード差し替えの模倣 |
-
-戻り値 `bool` は加工が実行されたか (`handle_clipboard_update` と同じ)。
-
-#### ワーカーコマンド経路 (`ClipboardCommand` 相当)
-
-| メソッド | コマンド |
-| :--- | :--- |
-| `process_mode` | `ProcessMode` |
-| `process_oneshot_pipeline` | `ProcessOneshotPipeline` (ワンショットの常駐委譲) |
-| `set_text` | `SetText` (履歴復元) |
-| `set_ocr_text` | `SetOcrText` |
-| `undo` | `Undo` |
-| `register_clip_from_clipboard` | `RegisterClipFromClipboard` |
-| `copy_registered_clip` | `CopyRegisteredClip` |
-| `discharge_continuous_record_on_paste` | `PasteContinuousRecordFront` (`Alt+Shift+X` 経路と同じ。書き込み後に `RecordEvent::SendPaste` も送る) |
-| `discharge_continuous_record_at` | `DischargeContinuousRecordAt` |
-
-#### 検証用アクセサ
-
-`clipboard_text`, `history_len`, `history_entries`, `continuous_record_len`, `continuous_record_entries`, `registered_clip_count`, `registered_clip_text`, `take_undo_source`, `matches_last_written`, `with_config_mut` など。
-
 新しい統合テストを追加するときは、`tests/flow/` の既存モジュールに近い経路かどうかでファイルを選び (新規ファイルは `tests/flow/main.rs` に `mod` を 1 行足す)、監視とワーカーの両方にまたがるケースは `ClipboardHarness` で往復検証する。トレイメニュー / メニューイベントは `TrayTestContext`、設定ウィンドウの IPC とパッチ適用は `SettingsTestContext` を使う。
 
 ### `TrayTestContext`
 
-`AppState`・`TrayMenu`・スタブ `ClipboardWorkerHandle` を束ねたトレイ単体テスト用ヘルパー。メニューイベントやパッチ適用など、メニューとワーカーが揃う経路向け。メニュー構築前に設定を変えたいときは `with_config`、履歴投入など状態を先に用意するときは `from_state` を使う。メニューだけ必要なら `test_tray_menu`、ワーカーだけなら `stub_worker` も利用できる。
-
-```rust
-use clip_refiner::test_helpers::TrayTestContext;
-
-let ctx = TrayTestContext::with_config(|c| c.history_enabled = true);
-assert!(ctx.menu().history.enabled_item.is_checked());
-```
+`AppState`・`TrayMenu`・スタブ `ClipboardWorkerHandle` を束ねたトレイ単体テスト用ヘルパー。メニューイベントやパッチ適用など、メニューとワーカーが揃う経路向け。コンストラクタの使い分けは `test_helpers/tray.rs` の rustdoc を参照する。
 
 ### `SettingsTestContext`
 
-設定ウィンドウの `apply` IPC・適用待ちキューのマージ・`config.toml` へのパッチ反映を、WebView なしで検証するヘルパー。`TrayMenu` とスタブ `ClipboardWorkerHandle` を束ね、本番と同じ `apply_settings_patch_without_ui` を呼び出す。ディスク往復は `with_persistence` を使う。
-
-```rust
-use clip_refiner::test_helpers::SettingsTestContext;
-
-let ctx = SettingsTestContext::new();
-
-assert!(ctx.apply_ipc(r#"{"type":"apply","patch":{"historyEnabled":true}}"#));
-assert!(ctx.state().with_config(|c| c.history_enabled));
-```
-
-| メソッド | 用途 |
-| :--- | :--- |
-| `enqueue_apply_ipc` | JSON IPC の `apply` を適用待ちキューへ積む |
-| `enqueue_patch_json` | 部分更新 JSON をキューへ積む (マージ検証用) |
-| `take_pending_patch_json` | マージ済みパッチ JSON を取り出す |
-| `apply_pending_patch` | キューから取り出して反映 |
-| `apply_ipc` | JSON IPC を解釈して即時反映 |
-| `with_persistence` | 一時 `config.toml` 上で永続化付きコンテキストを実行 |
-| `state` / `menu` | 検証用アクセサ |
+設定ウィンドウの `apply` IPC・適用待ちキューのマージ・`config.toml` へのパッチ反映を、WebView なしで検証するヘルパー。本番と同じ `apply_settings_patch_without_ui` を呼び出す。ディスク往復は `with_persistence` を使う。メソッドは `test_helpers/settings.rs` の rustdoc を参照する。
 
 ### ワンショット IPC (`flow/oneshot_ipc.rs`)
 
-本番パイプ名と衝突しないテスト用パイプで `OneshotIpcServer` を起動し、クライアント往復を検証する。クリップボード I/O はスタブワーカー (`spawn_oneshot_stub_responder`) で差し替え、トランスポートとプロトコル境界に焦点を当てる。通信失敗は `ClientError` (`thiserror`) として返す (テストヘルパー経由で利用)。
-
-| ヘルパー | 用途 |
-| :--- | :--- |
-| `start_oneshot_ipc_for_test` | 一意なパイプ名で待受開始 (`WaitNamedPipeW` で準備完了を待つ) |
-| `start_oneshot_ipc_with_read_timeout_for_test` | 要求の読み取り期限を短くして待受開始 (無応答接続の切断検証用) |
-| `process_oneshot_via_pipe` | 指定パイプへ正式な加工要求を送る |
-| `send_raw_oneshot_line` | 不正 JSON / 過大要求など生 1 行を送る |
-| `spawn_oneshot_stub_responder` | `ProcessOneshotPipeline` に固定結果を返す |
-| `wait_for_oneshot_pipe` | 連続委譲前など、次インスタンスの待受開始を待つ |
+本番パイプ名と衝突しないテスト用パイプで `OneshotIpcServer` を起動し、クライアント往復を検証する。クリップボード I/O はスタブワーカー (`spawn_oneshot_stub_responder`) で差し替え、トランスポートとプロトコル境界に焦点を当てる。通信失敗は `ClientError` (`thiserror`) として返す (テストヘルパー経由で利用)。ヘルパー関数 (`start_oneshot_ipc_for_test` など) は `test_helpers/ipc.rs` の rustdoc を参照する。
 
 ## WebView E2E (Playwright)
 
@@ -356,28 +286,29 @@ $env:CLIP_REFINER_SKIP_E2E = '1'; ./scripts/windows/check.ps1
 $env:CLIP_REFINER_COVERAGE = '1'; ./scripts/windows/check.ps1
 ```
 
-`check.ps1` は次の順に実行し、最初の失敗で止まる。
+`check.ps1` は Node.js の確認と `npm ci` (依存が変わったときだけ) を先に済ませ、続けて cargo 系 (rust レーン) と npm 系 (npm レーン) を並列に実行する。レーン内は上から順に実行して最初の失敗で止まる。片方のレーンが失敗しても、もう一方は最後まで実行し、両方の終了後に失敗したレーンを報告する。出力は行頭に `[rust]` / `[npm]` を付けて混在表示する。cargo 同士は `target` のロックを取り合うため 1 つのレーンにまとめている。並列実行の共通処理は `scripts/common/parallel.ps1`。
 
-| 順 | 内容 | 相当するコマンド |
-| :--- | :--- | :--- |
-| 1 | Rust の整形検証 | `cargo fmt --check` |
-| 2 | Clippy (アプリ全体 + core の feature なし) | `cargo clippy ... -- -D warnings` |
-| 3 | rustdoc (壊れた intra-doc リンクなどの警告をエラー扱い。core の feature なしを含む) | `RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --features test-helpers` ほか |
-| 4 | サプライチェーン監査 | `cargo deny check` |
-| 5 | Node.js の確認 (`CLIP_REFINER_REQUIRE_NODE=1` を設定) | — |
-| 6 | npm 依存の脆弱性監査 (high 以上で失敗。low / moderate は許容) | `npm run audit:deps` |
-| 7 | UI バンドルの最新性・ESLint・Prettier・TypeScript 型チェック・未使用 export・UI のカバレッジの下限・markdownlint | `npm run build:ui:check` / `npm run lint` / `npm run format:check` / `npm run typecheck` / `npm run knip` / `npm run test:ui:coverage` / `npm run lint:md` |
-| 8 | テスト (doctest 含む。`-Coverage` 時は `cargo llvm-cov`) | `cargo test --all-targets --features test-helpers` ほか |
-| 9 | WebView E2E (`-SkipE2E` / `CLIP_REFINER_SKIP_E2E=1` / GUI セッションなしでスキップ) | `cargo build --all-targets --features test-helpers` → `npm run test:e2e` |
+| 順 | レーン | 内容 | 相当するコマンド |
+| :--- | :--- | :--- | :--- |
+| 1 | 先行 | Node.js の確認 (`CLIP_REFINER_REQUIRE_NODE=1` を設定) と依存のインストール | `npm ci` |
+| 2 | rust | Rust の整形検証 | `cargo fmt --check` |
+| 3 | rust | Clippy (アプリ全体 + core の feature なし) | `cargo clippy ... -- -D warnings` |
+| 4 | rust | rustdoc (壊れた intra-doc リンクなどの警告をエラー扱い。core の feature なしを含む) | `RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --features test-helpers` ほか |
+| 5 | rust | サプライチェーン監査 | `cargo deny check` |
+| 6 | rust | テスト (doctest 含む。`-Coverage` 時は `cargo llvm-cov`。`cargo-nextest` があれば doctest 以外をそれで実行) | `cargo test --all-targets --features test-helpers` ほか |
+| 7 | npm | npm 依存の脆弱性監査 (high 以上で失敗。low / moderate は許容) | `npm run audit:deps` |
+| 8 | npm | UI バンドルの最新性・ESLint・Prettier・TypeScript 型チェック・未使用 export・UI のカバレッジの下限 | `npm run build:ui:check` / `npm run lint` / `npm run format:check` / `npm run typecheck` / `npm run knip` / `npm run test:ui:coverage` |
+| 9 | npm | markdownlint | `npm run lint:md` |
+| 10 | 後続 | WebView E2E (`-SkipE2E` / `CLIP_REFINER_SKIP_E2E=1` / GUI セッションなしでスキップ) | `cargo build --all-targets --features test-helpers` → `npm run test:e2e` |
 
-E2E 用のビルドは対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする (`-p clip-refiner` だけでは dev-dependencies の feature が統合されず、毎回再コンパイルになる。デバッグビルドでは `test-helpers` の有無で挙動は変わらない)。テスト・E2E 用ビルド・カバレッジの cargo は、リンカーがライブラリを開けない一過性の失敗 (`LNK1104`。並列リンク中にウイルス対策ソフトのスキャンと競合して起きると推定) のときだけ 1 回再実行する。判定のため出力を行単位で中継するので、cargo の進捗バーと色は出ない。
+E2E 用のビルドは対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする (`-p clip-refiner` だけでは dev-dependencies の feature が統合されず、毎回再コンパイルになる)。テスト・E2E 用ビルド・カバレッジの cargo は、リンカーがライブラリを開けない一過性の失敗 (`LNK1104`。並列リンク中にウイルス対策ソフトのスキャンと競合して起きると推定) のときだけ 1 回再実行する。並列化と再実行の判定のため出力を行単位で中継するので、cargo の進捗バーと色は出ない。
 
 個別に実行する場合:
 
 ```powershell
 cargo fmt --check
 cargo clippy --all-targets --features test-helpers -- -D warnings
-cargo clippy -p clip-refiner-core --no-default-features --all-targets -- -D warnings
+cargo clippy -p clip-refiner-core --no-default-features --all-targets --features test-helpers -- -D warnings
 $env:RUSTDOCFLAGS = '-D warnings'; cargo doc --workspace --no-deps --features test-helpers
 $env:RUSTDOCFLAGS = '-D warnings'; cargo doc -p clip-refiner-core --no-default-features --no-deps
 cargo deny check
@@ -391,10 +322,10 @@ npm run knip
 npm run test:ui:coverage
 npm run lint:md
 cargo test --all-targets --features test-helpers
-cargo test -p clip-refiner-core --no-default-features --all-targets
+cargo test -p clip-refiner-core --no-default-features --all-targets --features test-helpers
 cargo test --doc --features test-helpers
 # カバレッジ (任意。coverage.ps1 と同条件)
-cargo llvm-cov --all-targets --features test-helpers --ignore-filename-regex '(^|[/\\])(tests|test_helpers)([/\\]|$)|[/\\][^/\\]*_tests\.rs$|[/\\]tests\.rs$'
+cargo llvm-cov --all-targets --features test-helpers --ignore-filename-regex '(^|[/\\])(tests|test_helpers)([/\\]|$)|[/\\][^/\\]*_tests\.rs$|[/\\]tests\.rs$' --fail-under-lines 80 --fail-under-functions 82 --fail-under-regions 80
 ```
 
 ### Git フック
@@ -408,7 +339,7 @@ cargo llvm-cov --all-targets --features test-helpers --ignore-filename-regex '(^
 | フック | 実行内容 | 所要時間の目安 |
 | :--- | :--- | :--- |
 | `pre-commit` | `cargo fmt --check` + `npm run format:check` (`check-pre-commit.ps1`) | 数秒 |
-| `pre-push` | `check.ps1 -SkipE2E` ([品質チェック](#品質チェック) の 9 以外) | 数分 |
+| `pre-push` | `check.ps1 -SkipE2E` ([品質チェック](#品質チェック) の 10 以外) | 数分 |
 
 無効化:
 
@@ -435,7 +366,7 @@ git hook run pre-push
 
 ### Rust カバレッジ (`cargo-llvm-cov`)
 
-ローカルで本番コードのテスト厚みを確認する。CI には組み込まず、必要なときだけ実行する。
+ローカルで本番コードのテスト厚みを確認する。CI には組み込まず、`check.ps1 -Coverage` か本スクリプトで実行する。
 
 前提:
 
@@ -463,7 +394,9 @@ cargo install cargo-llvm-cov --locked
 - UI ロジックテストは `CLIP_REFINER_REQUIRE_NODE=1` で必須化する (`test.ps1` と同様)
 - HTML 出力先は `target/llvm-cov/html/index.html` (`CARGO_TARGET_DIR` 設定時はその配下。Git 管理外)
 
-薄いモジュールを探すときは、要約の低いファイルから HTML の行ハイライトへ進むとよい。しきい値での失敗 (`--fail-under-lines` 等) は設けない。
+薄いモジュールを探すときは、要約の低いファイルから HTML の行ハイライトへ進むとよい。
+
+合計が下限 (行 80% / 関数 82% / 領域 80%) を下回ると失敗する (`--fail-under-lines` / `--fail-under-functions` / `--fail-under-regions`)。CI が無いため、テストの逆行にローカルで気付く仕組みとして、実測より約 5 ポイント緩く置いている。`cargo-llvm-cov` はファイルごとの下限を持たないため、判定は合計だけである。値は `scripts/common/cargo.ps1` の `$script:CoverageFailUnder*` で、実測が上がったら引き上げる。
 
 ### TypeScript リンター (ESLint / Prettier)
 

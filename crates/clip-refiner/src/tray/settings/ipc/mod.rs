@@ -6,10 +6,10 @@ mod queue;
 
 pub(crate) use super::model::SettingsPatch;
 pub(crate) use dispatch::dispatch_settings_ipc;
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) use message::SettingsIpcAction;
 pub(crate) use message::parse_settings_ipc_message;
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) use queue::{enqueue_settings_patch, enqueue_settings_patch_json};
 
 // ======================================================================

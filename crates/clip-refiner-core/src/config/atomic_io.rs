@@ -72,8 +72,34 @@ pub(super) fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> io::Result<()
 ///
 /// # Errors
 /// 一時ファイル作成・書き込み・リネームのいずれかに失敗した場合
-pub(super) fn write_text_atomically(path: &Path, content: &str) -> io::Result<()> {
+pub fn write_text_atomically(path: &Path, content: &str) -> io::Result<()> {
     write_bytes_atomically(path, content.as_bytes())
+}
+
+/// ファイルを削除する
+///
+/// Windows では他プロセスの一時的な占有による失敗を、置き換えと同じ待ち時間で再試行する
+/// 対象が既に無い場合 (`NotFound`) は再試行せずそのままエラーを返す
+///
+/// # Arguments
+/// * `path` - 削除するファイル
+///
+/// # Returns
+/// * `io::Result<()>` - 削除に成功した場合は `Ok(())`
+///
+/// # Errors
+/// 削除に失敗し、再試行しても解消しなかった場合
+pub(super) fn remove_file_with_retry(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        retry_transient(&REPLACE_RETRY_DELAYS, is_transient_io_error, || {
+            fs::remove_file(path)
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_file(path)
+    }
 }
 
 // ======================================================================
@@ -206,6 +232,24 @@ fn is_transient_replace_error(err: &windows::core::Error) -> bool {
     ]
     .into_iter()
     .any(|code| err.code() == HRESULT::from_win32(code.0))
+}
+
+/// `io::Error` が他プロセスの一時的なファイル占有によるものか判定する
+///
+/// 判定するコードは `is_transient_replace_error` と同じ
+#[cfg(windows)]
+fn is_transient_io_error(err: &io::Error) -> bool {
+    use windows::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
+    };
+
+    [
+        ERROR_ACCESS_DENIED,
+        ERROR_SHARING_VIOLATION,
+        ERROR_LOCK_VIOLATION,
+    ]
+    .into_iter()
+    .any(|code| i32::try_from(code.0).is_ok_and(|raw| err.raw_os_error() == Some(raw)))
 }
 
 /// `Path` を NUL 終端の UTF-16 へ変換する
@@ -437,6 +481,42 @@ mod tests {
 "
         );
         assert_no_leftovers(&dir);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 他プロセスが対象を一瞬掴んでいても、解放後の再試行で削除に成功すること
+    ///
+    /// `FILE_SHARE_DELETE` なしで開いたファイルは削除できず、アクセス拒否または共有違反になる
+    #[cfg(windows)]
+    #[test]
+    fn remove_file_with_retry_waits_for_release() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 0x1;
+        const FILE_SHARE_WRITE: u32 = 0x2;
+
+        let dir = unique_temp_dir("remove-held");
+        let path = dir.join("registered-clips.dat");
+        fs::write(&path, "x").expect("初期書き込み");
+
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&path)
+            .expect("対象を占有");
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(held);
+        });
+
+        remove_file_with_retry(&path).expect("占有の解放後に削除");
+        releaser.join().expect("スレッドの終了");
+        assert!(!path.exists());
+
+        // 対象が無い場合は再試行せず NotFound を返す
+        let err = remove_file_with_retry(&path).expect_err("存在しない対象");
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
 
         let _ = fs::remove_dir_all(&dir);
     }

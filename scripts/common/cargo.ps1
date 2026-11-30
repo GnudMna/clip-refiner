@@ -80,7 +80,7 @@ function Invoke-CargoClippy {
     cargo clippy --locked --all-targets --features $script:CargoTestFeatures -- -D warnings
     Assert-LastExitCode -CommandLabel 'cargo clippy'
 
-    cargo clippy --locked -p clip-refiner-core --no-default-features --all-targets -- -D warnings
+    cargo clippy --locked -p clip-refiner-core --no-default-features --all-targets --features test-helpers -- -D warnings
     Assert-LastExitCode -CommandLabel 'cargo clippy -p clip-refiner-core --no-default-features'
 }
 
@@ -110,12 +110,17 @@ function Invoke-CargoTest {
         [switch]$IncludeDocTests
     )
 
-    Invoke-CargoWithLinkRetry -CommandLabel 'cargo test' -CargoArgs @(
-        'test', '--locked', '--all-targets', '--features', $script:CargoTestFeatures
+    # cargo-nextest があれば使う (テストを並列に走らせて速い)。無ければ cargo test に戻る。
+    # nextest は doctests を実行しないため、doctests は下の Invoke-CargoDocTest が担う
+    $runner = @(if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { 'nextest'; 'run' } else { 'test' })
+    $label = "cargo $($runner -join ' ')"
+
+    Invoke-CargoWithLinkRetry -CommandLabel $label -CargoArgs (
+        $runner + @('--locked', '--all-targets', '--features', $script:CargoTestFeatures)
     )
 
-    Invoke-CargoWithLinkRetry -CommandLabel 'cargo test -p clip-refiner-core --no-default-features' -CargoArgs @(
-        'test', '--locked', '-p', 'clip-refiner-core', '--no-default-features', '--all-targets'
+    Invoke-CargoWithLinkRetry -CommandLabel "$label -p clip-refiner-core --no-default-features" -CargoArgs (
+        $runner + @('--locked', '-p', 'clip-refiner-core', '--no-default-features', '--all-targets', '--features', 'test-helpers')
     )
 
     if ($IncludeDocTests) {
@@ -182,7 +187,6 @@ function Invoke-CargoBench {
 #
 # 対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする。
 # `-p clip-refiner` だけでは dev-dependencies の feature が統合されず、依存クレートの構成がずれる
-# (デバッグビルドでは `test-helpers` の有無で挙動は変わらない)
 function Invoke-CargoBuild {
     [CmdletBinding()]
     param()
@@ -218,6 +222,13 @@ function Assert-CargoLlvmCovReady {
     }
 }
 
+# カバレッジの下限 (%)。cargo-llvm-cov は全体の合計でのみ判定する。
+# 実測 (2026-11: 行 85% / 関数 87% / 領域 85%) より約 5 ポイント緩く置き、逆行だけを検出する。
+# 実測が上がったら引き上げる (docs/dev/testing.md の「Rust カバレッジ」も更新する)
+$script:CoverageFailUnderLines = 80
+$script:CoverageFailUnderFunctions = 82
+$script:CoverageFailUnderRegions = 80
+
 # テストをカバレッジ計測付きで実行し、レポートを出力する
 #
 # 既定は端末向けテキスト要約。統合テスト・test_helpers・*_tests.rs は集計から除外する。
@@ -239,7 +250,10 @@ function Invoke-CargoLlvmCov {
         '--locked',
         '--all-targets',
         '--features', $script:CargoTestFeatures,
-        '--ignore-filename-regex', $ignoreFilenameRegex
+        '--ignore-filename-regex', $ignoreFilenameRegex,
+        '--fail-under-lines', $script:CoverageFailUnderLines,
+        '--fail-under-functions', $script:CoverageFailUnderFunctions,
+        '--fail-under-regions', $script:CoverageFailUnderRegions
     )
 
     if ($Open) {

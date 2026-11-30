@@ -34,17 +34,13 @@ pub use crate::consts::CONFIG_VERSION;
 #[cfg(feature = "config")]
 pub use crate::error::ConfigError;
 #[cfg(feature = "config")]
+pub use atomic_io::write_text_atomically;
+#[cfg(feature = "config")]
 pub use migrate::format_unsupported_config_version_message;
-#[cfg(all(
-    feature = "config",
-    any(test, debug_assertions, feature = "test-helpers")
-))]
+#[cfg(all(feature = "config", any(test, feature = "test-helpers")))]
 #[doc(hidden)]
 pub use paths::{begin_capture_open_path_for_test, take_captured_open_path_for_test};
-#[cfg(all(
-    feature = "config",
-    any(test, debug_assertions, feature = "test-helpers")
-))]
+#[cfg(all(feature = "config", any(test, feature = "test-helpers")))]
 #[doc(hidden)]
 pub use paths::{clear_test_config_dir, set_test_config_dir};
 #[cfg(feature = "config")]

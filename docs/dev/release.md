@@ -17,7 +17,7 @@
 
 ### 変更内容の仕上げ
 
-1. [CHANGELOG.md](../../CHANGELOG.md) の `[Unreleased]` 節へ変更内容を記載しておく (空だと `release.ps1` が失敗する)
+1. [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節へ変更内容を記載しておく (空だと `release.ps1` が失敗する)
 2. 設定スキーマ (`consts::CONFIG_VERSION`) を変更したリリースでは、CHANGELOG の **Settings** 節に移行内容を書く
 3. 利用者向けの大きな変更があれば [README.md](../../README.md) / `docs/user/` の該当文書も合わせて更新する。設定スキーマ番号・既定値・上限のずれは `crates/clip-refiner-core/src/config/spec.rs` のテストが検出する ([ドキュメント同期](contributing.md#ドキュメント同期))
 4. トレイ実クリック・実ホットキー競合・トースト見た目など、[手動確認が残る範囲](testing.md#手動確認が残る範囲) に該当する変更だけ実機確認する
@@ -46,7 +46,7 @@ git switch -c release/v1.1.0 origin/develop
 1. 現在のブランチが `release/v{version}` であることを検証 (不一致なら失敗)
 2. ルート `Cargo.toml` の `[workspace.package] version` を更新 (`clip-refiner-core` は `workspace.dependencies` の path 参照のため版の二重更新は不要)
 3. `Cargo.lock` の workspace パッケージ version を同期
-4. [CHANGELOG.md](../../CHANGELOG.md) の `[Unreleased]` 節を `## x.y.z - YYYY-MM-DD` へ移し、空の `## Unreleased` を残す
+4. [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節を `## x.y.z - YYYY-MM-DD` へ移し、空の `## Unreleased` を残す
 5. `check.ps1` で [品質チェック](testing.md#品質チェック) (E2E を含む全項目)。pre-push は E2E を含まないため、E2E はここで必ず通す (`CLIP_REFINER_SKIP_E2E` は無効化する)
 6. `Release: v{version}` で Git コミット (`Cargo.lock` を含む)
 7. `build-msi.ps1` で MSI を作成し内容を検証 (`THIRD_PARTY_NOTICES`・利用者向けドキュメント同梱。mdBook が必要)
@@ -77,7 +77,6 @@ git switch -c release/v1.1.0 origin/develop
 3. Gitea 上で `main` のマージコミットに `v{version}` タグを付与する
 4. `main` から `develop` へ Pull Request を作り、**Merge Commit** でマージする (リリースコミットを `develop` へ戻す)
 5. `release/v{version}` ブランチをリモート・ローカルともに削除する
-
 6. GitHub Release へ MSI (`target/wix/`) / ポータブル ZIP (`target/portable/`) と、それぞれの署名ファイル (`*.msi.minisig` / `*-portable.zip.minisig`) をアップロードする
 7. GitHub Release を公開し (ドラフト・プレリリースはアプリの更新対象にならない)、次を確認する。アプリは digest と署名のどちらかが欠けたアセットを適用しない ([アプリ更新の検証](../user/security.md#アプリ更新の検証))
    - `https://api.github.com/repos/GnudMna/clip-refiner/releases/latest` がこの版を返し、各アセットに `digest` (`sha256:<hex>`) がある

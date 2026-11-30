@@ -144,6 +144,12 @@ pub enum RefineMode {
     /// クリップボードにHTML形式 (`CF_HTML`) があればテキストより優先して入力にする
     #[strum(message = "HTML→Markdown")]
     HtmlToMarkdown,
+    /// 書式を除いたプレーンテキストだけをクリップボードへ書き戻す
+    ///
+    /// テキストは変換せず、HTML 形式 (`CF_HTML`)・RTF などテキスト以外の書式を取り除く
+    /// テキストのみの加工では入力をそのまま返す。最終段が `MarkdownToRichText` の場合はその書き込みが優先される
+    #[strum(message = "プレーンテキストへ変換")]
+    ToPlainText,
     /// `ExcelでコピーしたTSV形式のテキストをMarkdown形式へ変換する`
     #[strum(message = "Excel→Markdown")]
     ExcelToMarkdown,
@@ -247,6 +253,9 @@ pub enum RefineCategory {
     /// トリムサブメニュー内
     #[strum(message = "空白の除去")]
     Trim,
+    /// 書式の除去サブメニュー内
+    #[strum(message = "書式の除去")]
+    Format,
     /// エスケープサブメニュー内
     #[strum(message = "エスケープ・解除")]
     Escape,

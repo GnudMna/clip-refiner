@@ -13,6 +13,7 @@
 | UI の静的解析・UI ロジックテスト | [Node.js](https://nodejs.org/) 26 以上 (`.node-version` と `engines` で揃えている。`engines` を満たさないと `npm install` が失敗する) と npm |
 | WebView E2E | 対話可能なデスクトップセッション、[WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) |
 | サプライチェーン監査 | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) |
+| テストの高速化 (任意) | [cargo-nextest](https://nexte.st/)。入っていれば `check.ps1` が doctest 以外のテストをそれで実行する (無ければ `cargo test`) |
 | Rust カバレッジ | [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) と `rustup component add llvm-tools-preview` (`coverage.ps1` / `check.ps1 -Coverage`) |
 | MSI / ポータブル ZIP 作成 | `cargo-about`、[mdBook](https://rust-lang.github.io/mdBook/) ([利用者向けドキュメントの同梱](#利用者向けドキュメントの同梱) の固定版)。MSI はさらに `cargo-wix` と WiX Toolset v3.14.1 以上 |
 
@@ -32,6 +33,9 @@ npm ci
 
 # check.ps1 のサプライチェーン監査用
 cargo install cargo-deny --locked
+
+# 任意: テストの高速化 (check.ps1 が自動で使う)
+cargo install cargo-nextest --locked
 
 # 任意: Rust カバレッジ計測 (coverage.ps1 / check.ps1 -Coverage)
 rustup component add llvm-tools-preview
@@ -175,7 +179,7 @@ cargo install cargo-about --locked --features cli
 | 原稿 | `docs/user/` (設定 [`book.toml`](../user/book.toml)、目次 [`SUMMARY.md`](../user/SUMMARY.md)、表紙 `introduction.md`) |
 | 生成 | `scripts/common/build-user-docs.ps1` (`build-msi.ps1` / `build-portable.ps1` が呼ぶ)。出力は `target/user-docs/` |
 | mdBook の版 | `build-user-docs.ps1` の `$UserDocsMdBookVersion` に固定し、異なる版では失敗する (0.5 以降は静的ファイル名にハッシュが付き、版で出力が変わるため)。版の指定はこの定数だけにあり、他の文書には書かない |
-| 変更履歴 | 原稿を `target/user-docs-src/` へ複製し、`changelog.md` を `CHANGELOG.md` の内容で置き換えてからビルドする。先頭の記載規約 (開発者向け) は除く。`docs/user/...` へのリンクは本のページへ書き換え、本に含めない相対リンクはリンクを外す。箇条書きは「。」の位置で折り返す |
+| 変更履歴 | 原稿を `target/user-docs-src/` へ複製し、`changelog.md` を `CHANGELOG.md` の内容で置き換えてからビルドする。先頭の案内文 (開発者向け) は除く。`docs/user/...` へのリンクは本のページへ書き換え、本に含めない相対リンクはリンクを外す。箇条書きは「。」の位置で折り返す |
 | リンク検証 | 出力 HTML の相対リンクについて、リンク先ファイルとアンカーが存在しなければ失敗する |
 | MSI への収録 | ファイル名が版で変わるため、出力から WiX 断片 `target/wix/user-docs.wxs` (ComponentGroup `UserDocs`) を生成し、`cargo wix` に追加の `-I` で渡す。per-user 構成のため、ディレクトリごとに HKCU の値を KeyPath とする Component を作る |
 

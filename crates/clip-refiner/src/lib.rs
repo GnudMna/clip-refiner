@@ -46,7 +46,7 @@ mod tray;
 #[cfg(feature = "app")]
 mod user_error;
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 #[cfg(feature = "app")]
 #[doc(hidden)]
 pub mod test_helpers;

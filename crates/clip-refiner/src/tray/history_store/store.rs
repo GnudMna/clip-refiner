@@ -175,16 +175,9 @@ impl EncryptedHistoryStore {
     ///
     /// # Returns
     /// * `Option<SecretString>` - 先頭エントリ。空の場合や復号失敗時は `None`
+    ///   (復号失敗時はエントリを残す)
     pub fn discharge_front(&mut self) -> Option<SecretString> {
-        if self.entries.is_empty() {
-            return None;
-        }
-        let entry = self.entries.remove(0);
-        self.decrypt_entry(&entry)
-            .inspect_err(|e| {
-                crate::log_error!("{e}");
-            })
-            .ok()
+        self.discharge_at(0)
     }
 
     /// 指定インデックスのエントリを取り出す
@@ -194,16 +187,18 @@ impl EncryptedHistoryStore {
     ///
     /// # Returns
     /// * `Option<SecretString>` - 排出した本文。範囲外や復号失敗時は `None`
+    ///   (復号失敗時はエントリを残す)
     pub fn discharge_at(&mut self, index: usize) -> Option<SecretString> {
-        if index >= self.entries.len() {
-            return None;
-        }
-        let entry = self.entries.remove(index);
-        self.decrypt_entry(&entry)
+        let entry = self.entries.get(index)?;
+        let text = self
+            .decrypt_entry(entry)
             .inspect_err(|e| {
                 crate::log_error!("{e}");
             })
-            .ok()
+            .ok()?;
+        // 復号に成功してから削除する
+        self.entries.remove(index);
+        Some(text)
     }
 
     /// 取り出したエントリを元のインデックスへ戻す
@@ -294,10 +289,27 @@ impl EncryptedHistoryStore {
     fn decrypt_entry(&self, entry: &EncryptedEntry) -> Result<SecretString, HistoryDecryptError> {
         let plaintext = decrypt_bytes(&self.key, &entry.ciphertext)
             .map_err(|e| HistoryDecryptError::Decrypt(format!("{e:#}")))?;
-        String::from_utf8(plaintext)
-            .map(SecretString::from)
-            .map_err(|e| HistoryDecryptError::Utf8(format!("{e:?}")))
+        plaintext_to_secret(plaintext)
     }
+}
+
+// ======================================================================
+// プライベート関数
+// ======================================================================
+/// 復号した bytes を UTF-8 として `SecretString` に変換する
+///
+/// 失敗時のエラーに平文を含めない (`FromUtf8Error` の Debug は元の bytes を含むため、
+/// `utf8_error()` だけを出す)
+///
+/// # Arguments
+/// * `plaintext` - 復号済みの bytes
+///
+/// # Returns
+/// * `Result<SecretString, HistoryDecryptError>` - 成功時は復号済みテキスト
+fn plaintext_to_secret(plaintext: Vec<u8>) -> Result<SecretString, HistoryDecryptError> {
+    String::from_utf8(plaintext)
+        .map(SecretString::from)
+        .map_err(|e| HistoryDecryptError::Utf8(format!("{:?}", e.utf8_error())))
 }
 
 // ======================================================================
@@ -327,6 +339,33 @@ mod tests {
         assert_eq!(store.entries.len(), 1);
         assert_ne!(store.entries[0].ciphertext.as_slice(), secret.as_bytes());
         assert_eq!(store.entry_at(0).as_ref().map(|s| s.as_str()), Some(secret));
+    }
+
+    /// 復号に失敗したエントリは取り出しても削除されないこと
+    ///
+    /// 後続の正常なエントリには影響しない
+    #[test]
+    fn test_discharge_keeps_entry_when_decrypt_fails() {
+        let mut store = EncryptedHistoryStore::new().expect("テスト用履歴ストアの生成に失敗");
+        store.enqueue("broken", 10);
+        store.enqueue("healthy", 10);
+
+        // 先頭の暗号文を破損させる
+        for byte in &mut store.entries[0].ciphertext {
+            *byte ^= 0xff;
+        }
+
+        // 先頭・指定位置のどちらも None を返し、エントリ数は変わらない
+        assert!(store.discharge_front().is_none());
+        assert!(store.discharge_at(0).is_none());
+        assert_eq!(store.len(), 2);
+
+        // 正常なエントリは取り出せ、そのときだけ削除される
+        assert_eq!(
+            store.discharge_at(1).as_ref().map(|s| s.as_str()),
+            Some("healthy")
+        );
+        assert_eq!(store.len(), 1);
     }
 
     /// 追加・復号・重複移動・上限が正しく動作すること
@@ -458,5 +497,30 @@ mod tests {
 
         let utf8 = HistoryDecryptError::Utf8("invalid".into());
         assert_eq!(utf8.to_string(), "履歴の UTF-8 変換に失敗: invalid");
+    }
+
+    /// 不正な UTF-8 の復号結果でも、エラーに平文の bytes を含めないこと
+    #[test]
+    fn invalid_utf8_error_does_not_leak_plaintext() {
+        // 平文の一部を含む不正なシーケンス (0xFF は UTF-8 で現れない)
+        let plaintext = b"secret-token\xFF".to_vec();
+
+        let Err(e) = plaintext_to_secret(plaintext) else {
+            panic!("不正な UTF-8 は失敗すること");
+        };
+        let err = format!("{e} / {e:?}");
+
+        assert!(
+            err.contains("Utf8"),
+            "エラーが UTF-8 変換失敗であること: {err}"
+        );
+        assert!(
+            !err.contains("secret-token"),
+            "平文が混ざっていないこと: {err}"
+        );
+        assert!(
+            !err.contains("115, 101"),
+            "bytes の数値列が混ざっていないこと: {err}"
+        );
     }
 }

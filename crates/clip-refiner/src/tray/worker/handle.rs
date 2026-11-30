@@ -218,7 +218,7 @@ impl std::error::Error for OneshotDispatchError {}
 // ======================================================================
 // テスト
 // ======================================================================
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 impl ClipboardWorkerHandle {
     /// テスト用にチャネル送信のみ行うハンドルを生成する
     ///

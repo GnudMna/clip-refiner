@@ -1,5 +1,5 @@
 #!/bin/sh
-# ClipRefiner pre-push: check.ps1 -SkipE2E (fmt / clippy / rustdoc / deny / eslint / markdownlint / test)
+# ClipRefiner pre-push: check.ps1 -SkipE2E (fmt / clippy / rustdoc / deny / npm audit / UI バンドル最新性 / eslint / prettier / tsc / knip / UI カバレッジ / markdownlint / test)
 # WebView E2E は GUI を開いて重いため含めない。/check とリリース前 (release.ps1) で実行する
 
 if [ "$CLIP_REFINER_SKIP_HOOK" = "1" ]; then

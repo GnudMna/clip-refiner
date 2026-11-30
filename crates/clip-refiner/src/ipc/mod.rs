@@ -9,12 +9,12 @@ mod protocol;
 mod server;
 mod session;
 
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub use client::ClientError;
 pub use client::{is_resident_running, process_via_resident};
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) use client::{process_via_pipe, send_raw_line_to_pipe, wait_for_named_pipe};
 pub use protocol::{OneshotIpcResponse, OneshotIpcStatus, OneshotProcessResult};
 pub use server::OneshotIpcServer;
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) use server::REQUEST_READ_TIMEOUT;

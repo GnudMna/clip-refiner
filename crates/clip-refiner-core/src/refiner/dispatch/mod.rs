@@ -93,8 +93,9 @@ fn refine_by_mode<'a>(mode: RefineMode, text: &'a str, ctx: &RefineContext) -> C
         }
         RefineMode::ExcelToMarkdown => markdown::excel_to_markdown_table(text),
         RefineMode::MarkdownToExcel => markdown::markdown_table_to_excel(text),
-        // 画像出力は `process_image_clipboard` で処理する
-        RefineMode::ExcelToImage => Cow::Borrowed(text),
+        // 画像出力は `process_image_clipboard`、テキスト以外の形式の除去は
+        // `process_clipboard_pipeline_io` で処理する
+        RefineMode::ToPlainText | RefineMode::ExcelToImage => Cow::Borrowed(text),
         RefineMode::ToDatetimeString => datetime::to_datetime_string(text),
         RefineMode::ToDatetimeStringUtc => datetime::to_datetime_string_utc(text),
         RefineMode::ToIso8601 => datetime::to_iso8601(text),

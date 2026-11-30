@@ -112,6 +112,7 @@ pub const TEXT_MODE_CASES: &[(RefineMode, &str, &str)] = &[
         "<p><strong>bold</strong></p>",
         "**bold**",
     ),
+    (RefineMode::ToPlainText, "abc", "abc"),
     (
         RefineMode::ExcelToMarkdown,
         "A\tB\n1\t2",
@@ -164,7 +165,7 @@ pub fn regex_ctx(pattern: &str, replacement: &str) -> RefineContext {
 /// 全 `RefineMode` バリアントに回帰ケースが存在することを検証する
 pub fn assert_all_modes_covered() {
     let fixed: HashSet<_> = TEXT_MODE_CASES.iter().map(|(mode, _, _)| *mode).collect();
-    // 固定ケース 45 + ローカル日時 5 + 正規表現 4 + 画像 1 = 55
+    // 固定ケース 46 + ローカル日時 5 + 正規表現 4 + 画像 1 = 56
     assert_eq!(
         fixed.len() + 10,
         RefineMode::iter().count(),

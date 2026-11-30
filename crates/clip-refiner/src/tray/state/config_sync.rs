@@ -45,7 +45,7 @@ impl ConfigSyncState {
     ///
     /// # Returns
     /// * `Self` - 生成したインスタンス
-    #[cfg(any(test, feature = "test-helpers", debug_assertions))]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn new_for_test() -> Self {
         Self {
             persist_config: false,
@@ -63,7 +63,7 @@ impl ConfigSyncState {
     ///
     /// # Returns
     /// * `Self` - 生成したインスタンス
-    #[cfg(any(test, feature = "test-helpers", debug_assertions))]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn new_for_test_with_persistence() -> Self {
         Self::new()
     }
@@ -75,7 +75,7 @@ impl ConfigSyncState {
     ///
     /// # Returns
     /// * `bool` - ディスク保存が有効な場合は `true`
-    #[cfg(any(test, feature = "test-helpers", debug_assertions))]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn is_persistence_enabled(&self) -> bool {
         self.persist_config
     }

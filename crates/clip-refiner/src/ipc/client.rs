@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Pipes::PeekNamedPipe;
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 use windows::Win32::System::Pipes::WaitNamedPipeW;
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 use windows::core::PCWSTR;
 
 use super::protocol::{
@@ -143,7 +143,7 @@ pub(crate) fn process_via_pipe(
 ///
 /// # Errors
 /// 接続・送受信・プロトコルエラーのいずれか
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) fn send_raw_line_to_pipe(
     pipe_name: &str,
     line: &str,
@@ -166,7 +166,7 @@ pub(crate) fn send_raw_line_to_pipe(
 ///
 /// # Returns
 /// * `bool` - タイムアウト前に待受を検知できた場合は `true`
-#[cfg(any(test, feature = "test-helpers", debug_assertions))]
+#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) fn wait_for_named_pipe(pipe_name: &str, timeout: Duration) -> bool {
     let mut name: Vec<u16> = pipe_name.encode_utf16().collect();
     name.push(0);

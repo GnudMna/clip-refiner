@@ -34,7 +34,7 @@ impl WorkerState {
     ///
     /// # Returns
     /// * `Self` - 生成したインスタンス
-    #[cfg(any(test, feature = "test-helpers", debug_assertions))]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn new_for_test() -> Self {
         Self {
             alive: AtomicBool::new(true),

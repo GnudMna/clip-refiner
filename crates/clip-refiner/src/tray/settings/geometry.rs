@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::window::{Window, WindowBuilder};
 
-use crate::config::get_config_dir;
+use crate::config::{get_config_dir, write_text_atomically};
 
 // ======================================================================
 // 定数
@@ -87,8 +87,11 @@ pub(crate) fn save_settings_window_geometry(window: &Window) {
     let Ok(path) = geometry_file_path() else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    if let Some(parent) = path.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        crate::log_warn!("設定ディレクトリの作成に失敗: {err}");
+        return;
     }
 
     let size = window.inner_size().to_logical::<f64>(window.scale_factor());
@@ -107,8 +110,15 @@ pub(crate) fn save_settings_window_geometry(window: &Window) {
     }
     .clamped();
 
-    if let Ok(json) = serde_json::to_string_pretty(&geometry) {
-        let _ = std::fs::write(path, json);
+    let json = match serde_json::to_string_pretty(&geometry) {
+        Ok(json) => json,
+        Err(err) => {
+            crate::log_warn!("設定ウィンドウ幾何のシリアライズに失敗: {err}");
+            return;
+        }
+    };
+    if let Err(err) = write_text_atomically(&path, &json) {
+        crate::log_warn!("設定ウィンドウ幾何の保存に失敗: {err}");
     }
 }
 

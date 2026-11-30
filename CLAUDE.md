@@ -21,7 +21,7 @@
 cargo fmt
 cargo test --all-targets --features test-helpers  # 単体テスト + 統合テスト (check.ps1 と同じ。--release でも通る)
 cargo test --test flow monitor::    # 統合テストを絞る (tests/flow/ の 1 モジュール = 1 ファイル)
-cargo test -p clip-refiner-core --no-default-features --all-targets
+cargo test -p clip-refiner-core --no-default-features --all-targets --features test-helpers
 ./scripts/windows/clippy.ps1        # clippy (-D warnings)
 ./scripts/windows/format.ps1        # rustfmt + Prettier + markdownlint の自動修正
 npm run build:ui                    # UI バンドル再生成
