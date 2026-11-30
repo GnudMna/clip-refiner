@@ -112,11 +112,11 @@
 
 | ドキュメント | 内容 |
 | :--- | :--- |
-| [使い方](docs/user/usage.md) | トレイ・設定ウィンドウ・セレクター・登録クリップ・履歴・連続記録モード・OCR・更新 |
-| [設定リファレンス](docs/user/configuration.md) | `config.toml` の場所・設定項目と既定値・処理の制限・ホットキー形式 |
-| [変換モード](docs/user/modes.md) | 全 56 モードの一覧と使用例 |
-| [セキュリティ](docs/user/security.md) | 履歴・登録クリップの保護、監視除外、表示マスキング、更新の検証 |
-| [トラブルシューティング](docs/user/troubleshooting.md) | 症状別の確認事項 |
+| [使い方](docs/user/usage.md) | 監視モード・ワンショット・トレイ・設定ウィンドウ・セレクター・正規表現プリセット・登録クリップ・連続記録モード・履歴・OCR・更新・自動起動 |
+| [設定リファレンス](docs/user/configuration.md) | `config.toml` の場所・設定項目と既定値・処理の制限・ホットキー形式・通知・パイプライン・ログ |
+| [変換モード](docs/user/modes.md) | 全 56 モードの一覧・仕様・使用例 |
+| [セキュリティ](docs/user/security.md) | 信頼境界・履歴と登録クリップの保護・監視除外・表示マスキング・ワンショット IPC・更新の検証 |
+| [トラブルシューティング](docs/user/troubleshooting.md) | 症状別の確認事項 (アンインストール後の設定の扱いを含む) |
 | [CHANGELOG.md](CHANGELOG.md) | バージョンごとの変更履歴 |
 
 ### 開発者向け

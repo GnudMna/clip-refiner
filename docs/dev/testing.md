@@ -301,9 +301,7 @@ $env:CLIP_REFINER_COVERAGE = '1'; ./scripts/windows/check.ps1
 | 9 | npm | markdownlint | `npm run lint:md` |
 | 10 | 後続 | WebView E2E (`-SkipE2E` / `CLIP_REFINER_SKIP_E2E=1` / GUI セッションなしでスキップ) | `cargo build --all-targets --features test-helpers` → `npm run test:e2e` |
 
-並列化のため、各レーンの出力は行単位で中継され、cargo の進捗バーと色は出ない。
-
-E2E 用のビルドは対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする (`-p clip-refiner` だけでは dev-dependencies の feature が統合されず、毎回再コンパイルになる)。テスト・E2E 用ビルド・カバレッジの cargo は、リンカーがライブラリを開けない一過性の失敗 (`LNK1104`。並列リンク中にウイルス対策ソフトのスキャンと競合して起きると推定) のときだけ 1 回再実行する。判定のため出力を行単位で中継するので、cargo の進捗バーと色は出ない。
+E2E 用のビルドは対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする (`-p clip-refiner` だけでは dev-dependencies の feature が統合されず、毎回再コンパイルになる)。テスト・E2E 用ビルド・カバレッジの cargo は、リンカーがライブラリを開けない一過性の失敗 (`LNK1104`。並列リンク中にウイルス対策ソフトのスキャンと競合して起きると推定) のときだけ 1 回再実行する。並列化と再実行の判定のため出力を行単位で中継するので、cargo の進捗バーと色は出ない。
 
 個別に実行する場合:
 

@@ -244,7 +244,7 @@ notify_result = false
   - 編集・移動: `Backspace`, `Space`, `Enter` (`Return` 可), `Tab`, `Escape` (`Esc` 可), `Insert` (`Ins` 可), `Delete` (`Del` 可), `Home`, `End`, `PageUp` (`PgUp` 可), `PageDown` (`PgDn` 可), `ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight` (`Up` / `Down` / `Left` / `Right` 可)
   - その他: `PrintScreen`, `Pause`, `ScrollLock`
   - テンキー: `Numpad0`〜`Numpad9`, `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`, `NumpadDecimal`
-  - 記号: `Minus` (`-`), `Comma` (`,`), `Period` (`.`), `Slash` (`/`)
+  - 記号: `Minus` (`-` / `OemMinus`), `Comma` (`,` / `OemComma`), `Period` (`.` / `OemPeriod`), `Slash` (`/` / `Oem2`)
   - OEM キー: `Semicolon` (`;` / `Oem1`), `Equal` (`=` / `Plus` / `OemPlus`), `Backquote` (`` ` `` / `Oem3`), `BracketLeft` (`[` / `Oem4`), `Backslash` (`\` / `Oem5`), `BracketRight` (`]` / `Oem6`), `Quote` (`'` / `Oem7`), `IntlBackslash` (`Oem102`)
 
 キー名の大文字・小文字は区別しない。OEM キーは Windows の仮想キー (`VK_OEM_*`) 単位で指定し、刻印は配列で変わる。たとえば `Oem1` は US 配列では `;`、JIS 配列では `:` のキー、`Oem3` は JIS 配列では `@` のキー、`Oem7` は JIS 配列では `^` のキー、`Oem102` は JIS 配列では `ろ` のキーに当たる。`+` は区切りのため、`+` キー自体は `Ctrl++` のように末尾に書くか `Plus` と書く (`Equal` と同じ `VK_OEM_PLUS` のキー。US 配列では `=`、JIS 配列では `;` のキー)。OS や他のアプリが使用中の組み合わせ (`Win+L` など) は登録に失敗する。

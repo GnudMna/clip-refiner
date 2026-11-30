@@ -1,8 +1,6 @@
 # clip-refiner-core
 
-`ClipRefiner` はデスクトップ常駐アプリが主用途だが、加工ロジックは GUI 非依存の **`clip-refiner-core`** クレート (`clip_refiner_core`) として他プロジェクトから呼び出せる。`clip-refiner` パッケージはアプリ起動 (`run`) とトレイ常駐 UI (feature `app`) 専用で、core の API は re-export しない。
-
-以前の `clip-refiner` (`default-features = false`) による facade 経路は廃止済み。ライブラリ利用は依存先を `clip-refiner-core` へ切り替える。アプリ起動だけなら従来どおり `clip_refiner::run` (feature `app`) を使う。
+`ClipRefiner` はデスクトップ常駐アプリが主用途だが、加工ロジックは GUI 非依存の **`clip-refiner-core`** クレート (`clip_refiner_core`) として他プロジェクトから呼び出せる。`clip-refiner` パッケージはアプリ起動 (`run`) とトレイ常駐 UI (feature `app`) 専用で、core の API は re-export しない。ライブラリとして使うときは `clip-refiner-core` に依存する。
 
 ClipRefiner はアプリケーションとして提供しているため、ライブラリ API の変更は [CHANGELOG.md](../../CHANGELOG.md) に記載しない。設定スキーマ変更は **Settings** 節に移行方法を記載する。アプリ (`clip-refiner`) と加工・設定 (`clip-refiner-core`) の semver はクレートごとに独立して扱う。
 
@@ -43,7 +41,6 @@ clip-refiner-core = { path = "crates/clip-refiner-core" }
 | 加工 | `refiner::{REGEX_PREVIEW_SAMPLE, RegexPreviewResult, preview_regex_replace, validate_regex_settings}` | 正規表現置換のプレビューと設定検証 (設定 UI と同一エンジン) |
 | クリップボード | `OwnedClipboard` (feature `clipboard`), `process_clipboard`, `process_clipboard_pipeline` | OS クリップボード本文 I/O の所有者と、トレイト経由の加工 API |
 | クリップボード | `refiner::{TextClipboard, ImageClipboard, HtmlClipboard}` | 加工 API が使うクリップボード I/O のトレイト (テキスト / 画像 / HTML 形式)。テスト用の差し替えにも使う |
-| クリップボード | `refiner::remove_stale_image_files` (feature `clipboard`) | 以前の版が画像のファイル貼り付け用に書き出した PNG を削除する。常駐の起動時に呼ぶ |
 | 結果 | `ClipboardProcessOutcome`, `ClipboardProcessError`, `ParseFailure` | 加工結果と失敗理由。JSON / YAML のパース失敗は `ClipboardProcessError::ParseFailed(ParseFailure)` で変更なしと区別する |
 | 設定 | `RegexSettings`, `RegexPreset`, `RegexStep` | 正規表現加工用 (feature 不要) |
 | 設定 | `AppConfig`, `NotificationSettings`, `HotkeySettings`, `MonitorMode`, `SelectorWebviewRetention` など (feature `config`) | `config.toml` 対応型 |

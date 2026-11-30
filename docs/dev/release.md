@@ -77,7 +77,6 @@ git switch -c release/v1.1.0 origin/develop
 3. Gitea 上で `main` のマージコミットに `v{version}` タグを付与する
 4. `main` から `develop` へ Pull Request を作り、**Merge Commit** でマージする (リリースコミットを `develop` へ戻す)
 5. `release/v{version}` ブランチをリモート・ローカルともに削除する
-
 6. GitHub Release へ MSI (`target/wix/`) / ポータブル ZIP (`target/portable/`) と、それぞれの署名ファイル (`*.msi.minisig` / `*-portable.zip.minisig`) をアップロードする
 7. GitHub Release を公開し (ドラフト・プレリリースはアプリの更新対象にならない)、次を確認する。アプリは digest と署名のどちらかが欠けたアセットを適用しない ([アプリ更新の検証](../user/security.md#アプリ更新の検証))
    - `https://api.github.com/repos/GnudMna/clip-refiner/releases/latest` がこの版を返し、各アセットに `digest` (`sha256:<hex>`) がある
