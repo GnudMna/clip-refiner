@@ -362,6 +362,77 @@ fn html_to_markdown_reports_too_deep_nesting() {
     assert_eq!(cb.text(), "x");
 }
 
+/// プレーンテキストへ変換すると、テキストを変えずに `CF_HTML` を取り除くこと
+#[test]
+fn to_plain_text_removes_clipboard_html() {
+    let mut cb = InMemoryTextClipboard::with_text("bold").with_html("<b>bold</b>");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(&mut cb, &[RefineMode::ToPlainText], &empty_ctx()),
+        Ok(ClipboardProcessOutcome::Processed("bold".to_string()))
+    );
+    assert_eq!(cb.text(), "bold");
+    assert_eq!(cb.html(), None);
+}
+
+/// HTML 形式が無いテキストは書き戻さないこと
+#[test]
+fn to_plain_text_unchanged_without_html() {
+    let mut cb = InMemoryTextClipboard::with_text("plain");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(&mut cb, &[RefineMode::ToPlainText], &empty_ctx()),
+        Ok(ClipboardProcessOutcome::Unchanged)
+    );
+}
+
+/// パイプラインの途中にあっても、後段が変更しなければ `CF_HTML` を取り除くこと
+#[test]
+fn to_plain_text_in_pipeline_removes_html_when_later_modes_do_nothing() {
+    let mut cb = InMemoryTextClipboard::with_text("x").with_html("<i>x</i>");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(
+            &mut cb,
+            &[RefineMode::ToPlainText, RefineMode::Trim],
+            &empty_ctx(),
+        ),
+        Ok(ClipboardProcessOutcome::Processed("x".to_string()))
+    );
+    assert_eq!(cb.html(), None);
+}
+
+/// HTML 形式が無く RTF だけが載っていても、書式を取り除くこと
+#[test]
+fn to_plain_text_removes_rtf_without_html() {
+    let mut cb = InMemoryTextClipboard::with_text("bold").with_rtf(r"{\rtf1\b bold}");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(&mut cb, &[RefineMode::ToPlainText], &empty_ctx()),
+        Ok(ClipboardProcessOutcome::Processed("bold".to_string()))
+    );
+    assert_eq!(cb.text(), "bold");
+    assert!(!cb.has_rich_format());
+}
+
+/// 最終段がリッチテキスト出力モードなら、その書き込みが優先されること
+///
+/// `ToPlainText` は前段にあっても効かず、`CF_HTML` が書き込まれる
+#[test]
+fn to_plain_text_before_rich_text_is_overridden_by_rich_text() {
+    let mut cb = InMemoryTextClipboard::with_text("**x**").with_html("<i>old</i>");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(
+            &mut cb,
+            &[RefineMode::ToPlainText, RefineMode::MarkdownToRichText],
+            &empty_ctx(),
+        ),
+        Ok(ClipboardProcessOutcome::Processed("**x**".to_string()))
+    );
+    assert_eq!(cb.html(), Some("<p><strong>x</strong></p>"));
+}
+
 /// Markdown をリッチテキストとして書き込み、代替テキストに Markdown を残すようにすること
 #[test]
 fn markdown_to_rich_text_writes_html_with_markdown_alt() {

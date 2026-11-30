@@ -20,7 +20,7 @@ impl RefineCategory {
     }
 
     /// トレイメニューのサブメニュー表示順(`Normal` を除く)
-    pub const SUBMENU_ORDER: [Self; 16] = [
+    pub const SUBMENU_ORDER: [Self; 17] = [
         Self::LineActions,
         Self::UrlActions,
         Self::Base64,
@@ -28,6 +28,7 @@ impl RefineCategory {
         Self::Markdown,
         Self::Excel,
         Self::Trim,
+        Self::Format,
         Self::Escape,
         Self::Regex,
         Self::JsonFormat,
@@ -102,6 +103,7 @@ impl RefineMode {
             Self::MarkdownToHtml | Self::MarkdownToRichText | Self::HtmlToMarkdown => {
                 RefineCategory::Markdown
             }
+            Self::ToPlainText => RefineCategory::Format,
             Self::ExcelToMarkdown | Self::MarkdownToExcel | Self::ExcelToImage => {
                 RefineCategory::Excel
             }
@@ -157,6 +159,20 @@ impl RefineMode {
     /// * `bool` - `HtmlToMarkdown` の場合は `true`
     pub fn reads_html(self) -> bool {
         matches!(self, Self::HtmlToMarkdown)
+    }
+
+    /// テキスト以外の書式 (`CF_HTML`・RTF など) を取り除いてテキストだけを書き戻すモードかどうか
+    ///
+    /// パイプラインのどこにあっても有効で、加工結果が元のテキストと同じでも書き戻す
+    /// 最終段がリッチテキスト出力モードの場合は、その書き込みが優先される
+    ///
+    /// # Arguments
+    /// * `self` - この `RefineMode`
+    ///
+    /// # Returns
+    /// * `bool` - `ToPlainText` の場合は `true`
+    pub fn strips_formatting(self) -> bool {
+        matches!(self, Self::ToPlainText)
     }
 
     /// クイックセレクタ向けのモード表示順を返す
@@ -493,7 +509,7 @@ mod tests {
         assert!(RefineMode::quick_selector_modes().contains(&RefineMode::ExcelToImage));
     }
 
-    /// `RefineMode::iter` が主要なバリアントを含む全 55 バリアントを列挙するようにすること
+    /// `RefineMode::iter` が主要なバリアントを含む全 56 バリアントを列挙するようにすること
     #[test]
     fn test_refine_mode_variants() {
         let variants: Vec<_> = RefineMode::iter().collect();
@@ -503,6 +519,6 @@ mod tests {
         assert!(variants.contains(&RefineMode::SortLinesNaturalAsc));
         assert!(variants.contains(&RefineMode::SortLinesNaturalDesc));
         assert!(variants.contains(&RefineMode::ToDatetimeString));
-        assert_eq!(variants.len(), 55);
+        assert_eq!(variants.len(), 56);
     }
 }

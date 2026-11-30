@@ -395,6 +395,14 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
                 clipboard.set_text(result.clone())?;
                 ClipboardProcessOutcome::Processed(result)
             }
+            ClipboardProcessOutcome::Unchanged
+                if text_modes.iter().any(|mode| mode.strips_formatting())
+                    && clipboard.has_rich_format() =>
+            {
+                // テキストの書き込みで `CF_HTML` や RTF などの形式が消える
+                clipboard.set_text(text.clone())?;
+                ClipboardProcessOutcome::Processed(text)
+            }
             outcome => outcome,
         }
     };

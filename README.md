@@ -25,7 +25,7 @@
 
 ### 変換する
 
-- **55 種類の変換モード:** URL・Base64・JSON / YAML・Markdown / HTML・Excel の表・日時・全角 / 半角・識別子のケースなど ([変換モード一覧](docs/user/modes.md#変換モード一覧))
+- **56 種類の変換モード:** URL・Base64・JSON / YAML・Markdown / HTML・Excel の表・日時・全角 / 半角・識別子のケースなど ([変換モード一覧](docs/user/modes.md#変換モード一覧))
 - **自動変換:** コピーのたびに、選んだモードで変換する (新規インストールでは無効)
 - **クイックセレクター:** `Alt+Shift+S` でモードを検索し、今のクリップボードだけを変換する
 - **お気に入り:** よく使うモードを専用のホットキーに割り当てる (最大 20 件)
@@ -114,7 +114,7 @@
 | :--- | :--- |
 | [使い方](docs/user/usage.md) | トレイ・設定ウィンドウ・セレクター・登録クリップ・履歴・連続記録モード・OCR・更新 |
 | [設定リファレンス](docs/user/configuration.md) | `config.toml` の場所・設定項目と既定値・処理の制限・ホットキー形式 |
-| [変換モード](docs/user/modes.md) | 全 55 モードの一覧と使用例 |
+| [変換モード](docs/user/modes.md) | 全 56 モードの一覧と使用例 |
 | [セキュリティ](docs/user/security.md) | 履歴・登録クリップの保護、監視除外、表示マスキング、更新の検証 |
 | [トラブルシューティング](docs/user/troubleshooting.md) | 症状別の確認事項 |
 | [CHANGELOG.md](CHANGELOG.md) | バージョンごとの変更履歴 |

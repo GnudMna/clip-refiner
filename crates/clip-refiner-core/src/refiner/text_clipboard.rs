@@ -132,6 +132,22 @@ pub trait HtmlClipboard {
     /// クリップボードへの書き込みに失敗した場合
     fn set_html(&mut self, html: String, alt_text: String) -> Result<(), ClipboardIoError>;
 
+    /// テキスト以外の書式 (HTML 形式・RTF など) がクリップボードにあるか判定する
+    ///
+    /// 既定実装は HTML 形式の有無だけを見る。読み取りに失敗した場合は無いものとして扱う
+    ///
+    /// # Arguments
+    /// * `self` - 判定対象のクリップボード
+    ///
+    /// # Returns
+    /// * `bool` - 書式が載っている場合は `true`
+    fn has_rich_format(&mut self) -> bool {
+        self.get_html()
+            .ok()
+            .flatten()
+            .is_some_and(|html| !html.trim().is_empty())
+    }
+
     /// `set_html` と同じ内容を、履歴・クラウド同期・監視から除外する形式付きで書き込む
     ///
     /// 既定実装は除外形式を付けず `set_html` と同じ
@@ -146,6 +162,14 @@ pub trait HtmlClipboard {
         self.set_html(html, alt_text)
     }
 }
+
+/// 書式付きコピーが載せるクリップボード形式の登録名 (HTML・RTF)
+#[cfg(feature = "clipboard")]
+const RICH_FORMAT_NAMES: [&str; 3] = [
+    "HTML Format",
+    "Rich Text Format",
+    "Rich Text Format Without Objects",
+];
 
 #[cfg(feature = "clipboard")]
 impl TextClipboard for arboard::Clipboard {
@@ -222,6 +246,14 @@ impl HtmlClipboard for arboard::Clipboard {
     fn set_html(&mut self, html: String, alt_text: String) -> Result<(), ClipboardIoError> {
         arboard::Clipboard::set_html(self, html, Some(alt_text))
             .map_err(|e| ClipboardIoError::WriteFailed(e.to_string()))
+    }
+
+    fn has_rich_format(&mut self) -> bool {
+        // 存在確認は `OpenClipboard` を伴わない
+        RICH_FORMAT_NAMES.iter().any(|name| {
+            clipboard_win::register_format(name)
+                .is_some_and(|format| clipboard_win::is_format_avail(format.get()))
+        })
     }
 
     fn set_excluded_html(
