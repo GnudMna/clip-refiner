@@ -129,7 +129,7 @@ git branch -m <prefix>/<kebab-case>
 
 TypeScript の整形・静的検査・型チェックは ESLint / Prettier / `tsc` の設定に従う ([TypeScript リンター](testing.md#typescript-リンター-eslint--prettier))。Markdown の書式は markdownlint で検証する ([Markdown リンター](testing.md#markdown-リンター-markdownlint))。
 
-`.claude/settings.json` は共有の権限設定で、`.env` の読み書きと `*.bundle.js`・`keys/` の直接編集を拒否し、`git push` は確認を挟む。UI の TypeScript を編集すると PostToolUse フックが `npm run build:ui` を実行する。読み取り系の Git コマンドと `git fetch` は許可する。個人用の上書きは `.claude/settings.local.json` に置く (Git 管理外)。
+`.claude/settings.json` は共有の権限設定で、`.env` の読み書きと `*.bundle.js`・`keys/` の直接編集を拒否し、`git push` は確認を挟む。応答の終了時に Stop フックが、`src/ui/` に未コミットの `.ts` 変更があれば `npm run build:ui` を 1 回実行する。読み取り系の Git コマンドと `git fetch` は許可する。個人用の上書きは `.claude/settings.local.json` に置く (Git 管理外)。
 
 ## ドキュメントの配置
 

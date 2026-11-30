@@ -1,14 +1,13 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "hooks": {
-    "PostToolUse": [
+    "Stop": [
       {
-        "matcher": "Edit|Write",
         "hooks": [
           {
             "type": "command",
             "shell": "powershell",
-            "command": "$p = ($input | ConvertFrom-Json).tool_input.file_path.Replace([string][char]92, '/'); if ($p.Contains('crates/clip-refiner/src/ui/') -and $p.EndsWith('.ts')) { $out = npm run build:ui 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine($out); exit 2 } }",
+            "command": "$j = $input | ConvertFrom-Json; $ts = git status --porcelain -- crates/clip-refiner/src/ui/ | Where-Object { $_ -like '*.ts' }; if ($ts) { $out = npm run build:ui 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { if ($j.stop_hook_active) { @{ systemMessage = ('UI バンドルのビルドエラーが残っています:' + [Environment]::NewLine + $out) } | ConvertTo-Json -Compress; exit 0 }; [Console]::Error.WriteLine($out); exit 2 } }",
             "statusMessage": "UI バンドルを再生成中"
           }
         ]
