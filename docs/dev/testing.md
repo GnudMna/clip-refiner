@@ -137,6 +137,11 @@ OCR オーバーレイは WebView ではない (Win32 レイヤードウィン�
 
 監視ループ (`handle_clipboard_update`) とワーカーコマンド (`handle_command`) を、OS クリップボードなしで横断検証するハーネス。`InMemoryTextClipboard` と `AppState` (テスト用初期化) を束ね、本番と同じ処理関数を直接呼び出す。
 
+ビルダー (`with_*`)・監視ループ経路 (`run_monitor_update` など)・ワーカーコマンド経路 (`process_mode` / `undo` など。メソッドは `ClipboardCommand` の各コマンドに対応する)・検証用アクセサの一覧と引数・戻り値は、`crates/clip-refiner/src/test_helpers/harness.rs` の rustdoc を参照する (`cargo doc --features test-helpers --open`)。ここには使い方の要点だけを置く。
+
+- 戻り値 `bool` の監視メソッドは、加工が実行されたか (`handle_clipboard_update` と同じ) を返す
+- 外部コピーの模倣は `replace_clipboard` / `reset_clipboard`、加工中の割り込みコピーは `with_external_copy_after_read` を使う
+
 ```rust
 use clip_refiner::test_helpers::ClipboardHarness;
 use clip_refiner_core::RefineMode;
@@ -151,94 +156,19 @@ harness.undo();
 assert_eq!(harness.clipboard_text(), "  hello  ");
 ```
 
-#### ビルダー (設定の事前セット)
-
-| メソッド | 用途 |
-| :--- | :--- |
-| `with_html` | クリップボードに置く HTML 形式 (`html-to-markdown` の入力) |
-| `with_external_copy_after_read` | 本文の読み取り直後に別の内容がコピーされた状況 (加工中の割り込みコピー) |
-| `with_mode` | 監視・手動加工のデフォルトモード |
-| `with_pipeline` | 監視時の加工パイプライン |
-| `with_history` | 履歴の有効・無効 |
-| `with_continuous_record` | 連続記録の有効・無効 |
-| `with_monitor_mode` | `MonitorMode::Polling` / `Event` |
-
-#### 監視ループ経路
-
-| メソッド | 本番の対応 |
-| :--- | :--- |
-| `run_monitor_update(event_driven)` | 監視ループ 1 ティック (`event_driven` は OS イベント有無) |
-| `run_configured_monitor_update()` | 設定の `monitor_mode` に応じた `event_driven` で実行 |
-| `replace_clipboard` / `reset_clipboard` | 外部コピー・クリップボード差し替えの模倣 |
-
-戻り値 `bool` は加工が実行されたか (`handle_clipboard_update` と同じ)。
-
-#### ワーカーコマンド経路 (`ClipboardCommand` 相当)
-
-| メソッド | コマンド |
-| :--- | :--- |
-| `process_mode` | `ProcessMode` |
-| `process_oneshot_pipeline` | `ProcessOneshotPipeline` (ワンショットの常駐委譲) |
-| `set_text` | `SetText` (履歴復元) |
-| `set_ocr_text` | `SetOcrText` |
-| `undo` | `Undo` |
-| `register_clip_from_clipboard` | `RegisterClipFromClipboard` |
-| `copy_registered_clip` | `CopyRegisteredClip` |
-| `discharge_continuous_record_on_paste` | `PasteContinuousRecordFront` (`Alt+Shift+X` 経路と同じ。書き込み後に `RecordEvent::SendPaste` も送る) |
-| `discharge_continuous_record_at` | `DischargeContinuousRecordAt` |
-
-#### 検証用アクセサ
-
-`clipboard_text`, `history_len`, `history_entries`, `continuous_record_len`, `continuous_record_entries`, `registered_clip_count`, `registered_clip_text`, `take_undo_source`, `matches_last_written`, `with_config_mut` など。
-
 新しい統合テストを追加するときは、`tests/flow/` の既存モジュールに近い経路かどうかでファイルを選び (新規ファイルは `tests/flow/main.rs` に `mod` を 1 行足す)、監視とワーカーの両方にまたがるケースは `ClipboardHarness` で往復検証する。トレイメニュー / メニューイベントは `TrayTestContext`、設定ウィンドウの IPC とパッチ適用は `SettingsTestContext` を使う。
 
 ### `TrayTestContext`
 
-`AppState`・`TrayMenu`・スタブ `ClipboardWorkerHandle` を束ねたトレイ単体テスト用ヘルパー。メニューイベントやパッチ適用など、メニューとワーカーが揃う経路向け。メニュー構築前に設定を変えたいときは `with_config`、履歴投入など状態を先に用意するときは `from_state` を使う。メニューだけ必要なら `test_tray_menu`、ワーカーだけなら `stub_worker` も利用できる。
-
-```rust
-use clip_refiner::test_helpers::TrayTestContext;
-
-let ctx = TrayTestContext::with_config(|c| c.history_enabled = true);
-assert!(ctx.menu().history.enabled_item.is_checked());
-```
+`AppState`・`TrayMenu`・スタブ `ClipboardWorkerHandle` を束ねたトレイ単体テスト用ヘルパー。メニューイベントやパッチ適用など、メニューとワーカーが揃う経路向け。コンストラクタの使い分けは `test_helpers/tray.rs` の rustdoc を参照する。
 
 ### `SettingsTestContext`
 
-設定ウィンドウの `apply` IPC・適用待ちキューのマージ・`config.toml` へのパッチ反映を、WebView なしで検証するヘルパー。`TrayMenu` とスタブ `ClipboardWorkerHandle` を束ね、本番と同じ `apply_settings_patch_without_ui` を呼び出す。ディスク往復は `with_persistence` を使う。
-
-```rust
-use clip_refiner::test_helpers::SettingsTestContext;
-
-let ctx = SettingsTestContext::new();
-
-assert!(ctx.apply_ipc(r#"{"type":"apply","patch":{"historyEnabled":true}}"#));
-assert!(ctx.state().with_config(|c| c.history_enabled));
-```
-
-| メソッド | 用途 |
-| :--- | :--- |
-| `enqueue_apply_ipc` | JSON IPC の `apply` を適用待ちキューへ積む |
-| `enqueue_patch_json` | 部分更新 JSON をキューへ積む (マージ検証用) |
-| `take_pending_patch_json` | マージ済みパッチ JSON を取り出す |
-| `apply_pending_patch` | キューから取り出して反映 |
-| `apply_ipc` | JSON IPC を解釈して即時反映 |
-| `with_persistence` | 一時 `config.toml` 上で永続化付きコンテキストを実行 |
-| `state` / `menu` | 検証用アクセサ |
+設定ウィンドウの `apply` IPC・適用待ちキューのマージ・`config.toml` へのパッチ反映を、WebView なしで検証するヘルパー。本番と同じ `apply_settings_patch_without_ui` を呼び出す。ディスク往復は `with_persistence` を使う。メソッドは `test_helpers/settings.rs` の rustdoc を参照する。
 
 ### ワンショット IPC (`flow/oneshot_ipc.rs`)
 
-本番パイプ名と衝突しないテスト用パイプで `OneshotIpcServer` を起動し、クライアント往復を検証する。クリップボード I/O はスタブワーカー (`spawn_oneshot_stub_responder`) で差し替え、トランスポートとプロトコル境界に焦点を当てる。通信失敗は `ClientError` (`thiserror`) として返す (テストヘルパー経由で利用)。
-
-| ヘルパー | 用途 |
-| :--- | :--- |
-| `start_oneshot_ipc_for_test` | 一意なパイプ名で待受開始 (`WaitNamedPipeW` で準備完了を待つ) |
-| `start_oneshot_ipc_with_read_timeout_for_test` | 要求の読み取り期限を短くして待受開始 (無応答接続の切断検証用) |
-| `process_oneshot_via_pipe` | 指定パイプへ正式な加工要求を送る |
-| `send_raw_oneshot_line` | 不正 JSON / 過大要求など生 1 行を送る |
-| `spawn_oneshot_stub_responder` | `ProcessOneshotPipeline` に固定結果を返す |
-| `wait_for_oneshot_pipe` | 連続委譲前など、次インスタンスの待受開始を待つ |
+本番パイプ名と衝突しないテスト用パイプで `OneshotIpcServer` を起動し、クライアント往復を検証する。クリップボード I/O はスタブワーカー (`spawn_oneshot_stub_responder`) で差し替え、トランスポートとプロトコル境界に焦点を当てる。通信失敗は `ClientError` (`thiserror`) として返す (テストヘルパー経由で利用)。ヘルパー関数 (`start_oneshot_ipc_for_test` など) は `test_helpers/ipc.rs` の rustdoc を参照する。
 
 ## WebView E2E (Playwright)
 

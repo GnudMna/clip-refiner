@@ -1,6 +1,6 @@
 # ========================================================================
 # Script Name : check.ps1
-# Description : Windows 用の品質チェック (fmt / clippy / rustdoc / deny / npm audit / eslint / markdownlint / test / e2e)
+# Description : Windows 用の品質チェック (fmt / clippy / rustdoc / deny / npm audit / UI バンドル最新性 / eslint / prettier / tsc / knip / UI カバレッジ / markdownlint / test / e2e)
 # Usage       : ./check.ps1 [-Coverage] [-SkipE2E]
 # Requires    : PowerShell 7.0+, Node.js (npm), WebView2 Runtime (E2E)
 #               -Coverage 時は cargo-llvm-cov と llvm-tools-preview も必要

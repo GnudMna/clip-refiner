@@ -69,7 +69,7 @@ git branch -m <prefix>/<kebab-case>
 - コミットメッセージは `<Type>: <日本語の要約>`。Type は上表の `Feat` / `Update` / `Fix` / `Refactor` / `Test` / `Docs` / `Chore` / `Security` (リリースは `Release: v{version}`)
 - 要約は体言止めで、不具合は症状と修正を書く (例: `Fix: UTM 除去で URL より後ろのテキストが消える問題を修正`)。句点は付けない
 - 1 コミット 1 目的にする。コードを変えたら、対応するテスト・ドキュメント・再生成した `*.bundle.js` と [ドキュメント同期](#ドキュメント同期) の対象を同じコミットに含める
-- 利用者に影響する変更は [CHANGELOG.md](../../CHANGELOG.md) の `[Unreleased]` に同じコミットで追記する。書き方は [CHANGELOG の書き方](#changelog-の書き方) に従う
+- 利用者に影響する変更は [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` に同じコミットで追記する。書き方は [CHANGELOG の書き方](#changelog-の書き方) に従う
 - [Git フック](testing.md#git-フック) を有効にしておく。`--no-verify` や `CLIP_REFINER_SKIP_HOOK` でのスキップは、原因が分かっていて Pull Request に理由を書けるときだけにする
 
 ### Pull Request
@@ -125,7 +125,7 @@ git branch -m <prefix>/<kebab-case>
 | `typescript.md` | WebView UI の TypeScript (バンドルの再生成・`innerHTML` のサニタイズ・純粋ロジックの分離・コメント)、テスト・scripts・E2E |
 | `docs.md` | ドキュメント (`CLAUDE.md`・`.claude/rules/` を含む) の文体、`docs/user/` の制約、CHANGELOG の書き方 |
 
-定型作業は `.claude/skills/` のスキルにまとめている。`check` は `check.ps1` を実行して失敗を直し、`changelog` は利用者に影響する変更を `CHANGELOG.md` の `[Unreleased]` に追記する。
+定型作業は `.claude/skills/` のスキルにまとめている。`check` は `check.ps1` を実行して失敗を直し、`changelog` は利用者に影響する変更を `CHANGELOG.md` の `Unreleased` に追記する。
 
 TypeScript の整形・静的検査・型チェックは ESLint / Prettier / `tsc` の設定に従う ([TypeScript リンター](testing.md#typescript-リンター-eslint--prettier))。Markdown の書式は markdownlint で検証する ([Markdown リンター](testing.md#markdown-リンター-markdownlint))。
 
@@ -146,7 +146,7 @@ TypeScript の整形・静的検査・型チェックは ESLint / Prettier / `ts
 | `docs/user/introduction.md` | 利用者 | 同梱ドキュメントの表紙 (概要・はじめて使う手順・ページ一覧) |
 | `docs/dev/` | 開発者 | 環境構築・テスト・アーキテクチャ・リリース・開発規約 |
 | `crates/clip-refiner-core/README.md` | ライブラリ利用者 | `clip-refiner-core` の feature・公開 API・使用例 |
-| `CHANGELOG.md` | 利用者・開発者 | バージョンごとの変更 (`release.ps1` が `[Unreleased]` 節を読むため移動しない) |
+| `CHANGELOG.md` | 利用者・開発者 | バージョンごとの変更 (`release.ps1` が `Unreleased` 節を読むため移動しない) |
 
 `docs/user/` は mdBook の原稿として MSI / ポータブル ZIP に HTML で同梱する ([利用者向けドキュメントの同梱](setup.md#利用者向けドキュメントの同梱))。そのため次を守る。
 
@@ -164,7 +164,7 @@ TypeScript の整形・静的検査・型チェックは ESLint / Prettier / `ts
 | `CONFIG_VERSION` / 設定キー / 既定値 | `docs/user/configuration.md` の設定項目表、必要なら最小構成例の `version =` |
 | `consts` の処理上限 | `docs/user/configuration.md` の [処理の制限](../user/configuration.md#処理の制限)、生成 TOML コメント (`config/serialize/docs.rs`) |
 | 既定ホットキー | README のホットキー表、`docs/user/configuration.md` の `[hotkeys]` |
-| 利用者向けの挙動 | README / `docs/user/` の該当節、[CHANGELOG.md](../../CHANGELOG.md) の `[Unreleased]` |
+| 利用者向けの挙動 | README / `docs/user/` の該当節、[CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` |
 | README のクイックスタート | `docs/user/introduction.md` の「はじめて使う」 |
 | UI の TypeScript (`src/ui/`) | 再生成した `*.bundle.js` (`npm run build:ui`。`tests/flow/ui_bundle.rs` が検出) |
 | WebView と受け渡す JSON の Rust 型 (設定スナップショット・`SettingsPatch`・IPC メッセージなど) | `crates/clip-refiner/src/ui/ipc.ts` の型宣言 (Rust 側とのずれは `cargo test` の `tray::settings::webview_contract_tests`、UI 側の使い方とのずれは `npm run typecheck` が検出する)。IPC メッセージの種類を足したら、同テストのサンプルにも足す |
