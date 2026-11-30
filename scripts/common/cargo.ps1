@@ -110,12 +110,17 @@ function Invoke-CargoTest {
         [switch]$IncludeDocTests
     )
 
-    Invoke-CargoWithLinkRetry -CommandLabel 'cargo test' -CargoArgs @(
-        'test', '--locked', '--all-targets', '--features', $script:CargoTestFeatures
+    # cargo-nextest があれば使う (テストを並列に走らせて速い)。無ければ cargo test に戻る。
+    # nextest は doctests を実行しないため、doctests は下の Invoke-CargoDocTest が担う
+    $runner = @(if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { 'nextest'; 'run' } else { 'test' })
+    $label = "cargo $($runner -join ' ')"
+
+    Invoke-CargoWithLinkRetry -CommandLabel $label -CargoArgs (
+        $runner + @('--locked', '--all-targets', '--features', $script:CargoTestFeatures)
     )
 
-    Invoke-CargoWithLinkRetry -CommandLabel 'cargo test -p clip-refiner-core --no-default-features' -CargoArgs @(
-        'test', '--locked', '-p', 'clip-refiner-core', '--no-default-features', '--all-targets', '--features', 'test-helpers'
+    Invoke-CargoWithLinkRetry -CommandLabel "$label -p clip-refiner-core --no-default-features" -CargoArgs (
+        $runner + @('--locked', '-p', 'clip-refiner-core', '--no-default-features', '--all-targets', '--features', 'test-helpers')
     )
 
     if ($IncludeDocTests) {

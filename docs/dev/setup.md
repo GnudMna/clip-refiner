@@ -13,6 +13,7 @@
 | UI の静的解析・UI ロジックテスト | [Node.js](https://nodejs.org/) 26 以上 (`.node-version` と `engines` で揃えている。`engines` を満たさないと `npm install` が失敗する) と npm |
 | WebView E2E | 対話可能なデスクトップセッション、[WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) |
 | サプライチェーン監査 | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) |
+| テストの高速化 (任意) | [cargo-nextest](https://nexte.st/)。入っていれば `check.ps1` が doctest 以外のテストをそれで実行する (無ければ `cargo test`) |
 | Rust カバレッジ | [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) と `rustup component add llvm-tools-preview` (`coverage.ps1` / `check.ps1 -Coverage`) |
 | MSI / ポータブル ZIP 作成 | `cargo-about`、[mdBook](https://rust-lang.github.io/mdBook/) ([利用者向けドキュメントの同梱](#利用者向けドキュメントの同梱) の固定版)。MSI はさらに `cargo-wix` と WiX Toolset v3.14.1 以上 |
 
@@ -32,6 +33,9 @@ npm ci
 
 # check.ps1 のサプライチェーン監査用
 cargo install cargo-deny --locked
+
+# 任意: テストの高速化 (check.ps1 が自動で使う)
+cargo install cargo-nextest --locked
 
 # 任意: Rust カバレッジ計測 (coverage.ps1 / check.ps1 -Coverage)
 rustup component add llvm-tools-preview

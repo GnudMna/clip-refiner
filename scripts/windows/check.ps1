@@ -25,59 +25,75 @@ Invoke-ScriptMain {
     . (Join-Path $PSScriptRoot '..\common\cd-project-root.ps1')
     . (Join-Path $PSScriptRoot '..\common\cargo.ps1')
     . (Join-Path $PSScriptRoot '..\common\npm.ps1')
+    . (Join-Path $PSScriptRoot '..\common\parallel.ps1')
 
     $runCoverage = $Coverage -or ($env:CLIP_REFINER_COVERAGE -eq '1')
 
     Write-Host '品質チェックを実行しています...'
     Write-Host ''
 
-    Write-Host 'コード整形を検証中...'
-    Invoke-CargoFmtCheck
-    Write-Host ''
-
-    Write-Host 'Clippy を実行中...'
-    Invoke-CargoClippy
-    Write-Host ''
-
-    Write-Host 'rustdoc を検証中...'
-    Invoke-CargoDoc
-    Write-Host ''
-
-    Write-Host 'サプライチェーン監査を実行中...'
-    . (Join-Path $PSScriptRoot '..\common\cargo-deny-check.ps1')
-    Write-Host ''
-
     Write-Host 'Node.js を検証中...'
     Assert-NodeInstalled
     $env:CLIP_REFINER_REQUIRE_NODE = '1'
+    # npm ci はレーン内で走らせると node_modules を書き換えながら cargo のテストが読むため、先に済ませる
+    Install-NpmDependenciesIfNeeded
     Write-Host ''
 
-    Write-Host 'npm 依存の脆弱性監査を実行中...'
-    Invoke-NpmAudit
+    # cargo 系と npm 系は互いに依存しないため並列に実行する (レーン内は直列で、最初の失敗で止まる)。
+    # cargo 同士は target ディレクトリのロックを取り合うので、1 つのレーンにまとめる
+    Write-Host 'cargo 系 (rust) と npm 系 (npm) を並列に実行しています...'
     Write-Host ''
+    $commonDir = Join-Path $PSScriptRoot '..\common'
+    Invoke-ParallelLanes -ArgumentList @($commonDir, $runCoverage) -Lanes @(
+        @{
+            Name   = 'rust'
+            Script = {
+                param($CommonDir, $RunCoverage)
+                . (Join-Path $CommonDir 'cargo.ps1')
 
-    Write-Host 'TypeScript リンターを実行中...'
-    Invoke-TypeScriptLintCheck
+                Write-Host 'コード整形を検証中...'
+                Invoke-CargoFmtCheck
+
+                Write-Host 'Clippy を実行中...'
+                Invoke-CargoClippy
+
+                Write-Host 'rustdoc を検証中...'
+                Invoke-CargoDoc
+
+                Write-Host 'サプライチェーン監査を実行中...'
+                . (Join-Path $CommonDir 'cargo-deny-check.ps1')
+
+                if ($RunCoverage) {
+                    Write-Host 'カバレッジ付きテストを実行中...'
+                    Invoke-CargoLlvmCov
+
+                    Write-Host 'doctests を実行中 (カバレッジ対象外)...'
+                    Invoke-CargoDocTest
+                }
+                else {
+                    Write-Host 'テストを実行中...'
+                    Invoke-CargoTest -IncludeDocTests
+                }
+            }
+        },
+        @{
+            Name   = 'npm'
+            Script = {
+                param($CommonDir, $RunCoverage)
+                . (Join-Path $CommonDir 'npm.ps1')
+
+                Write-Host 'npm 依存の脆弱性監査を実行中...'
+                Invoke-NpmAudit
+
+                Write-Host 'TypeScript リンターを実行中...'
+                Invoke-TypeScriptLintCheck
+
+                Write-Host 'Markdown リンターを実行中...'
+                Invoke-MarkdownLintCheck
+            }
+        }
+    )
     Write-Host ''
-
-    Write-Host 'Markdown リンターを実行中...'
-    Invoke-MarkdownLintCheck
-    Write-Host ''
-
-    if ($runCoverage) {
-        Write-Host 'カバレッジ付きテストを実行中...'
-        Invoke-CargoLlvmCov
-        Write-Host ''
-
-        Write-Host 'doctests を実行中 (カバレッジ対象外)...'
-        Invoke-CargoDocTest
-        Write-Host ''
-    }
-    else {
-        Write-Host 'テストを実行中...'
-        Invoke-CargoTest -IncludeDocTests
-        Write-Host ''
-    }
 
     if ($SkipE2E) {
         Write-Host 'note: WebView E2E をスキップしました (-SkipE2E)'
