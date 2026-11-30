@@ -289,10 +289,27 @@ impl EncryptedHistoryStore {
     fn decrypt_entry(&self, entry: &EncryptedEntry) -> Result<SecretString, HistoryDecryptError> {
         let plaintext = decrypt_bytes(&self.key, &entry.ciphertext)
             .map_err(|e| HistoryDecryptError::Decrypt(format!("{e:#}")))?;
-        String::from_utf8(plaintext)
-            .map(SecretString::from)
-            .map_err(|e| HistoryDecryptError::Utf8(format!("{e:?}")))
+        plaintext_to_secret(plaintext)
     }
+}
+
+// ======================================================================
+// プライベート関数
+// ======================================================================
+/// 復号した bytes を UTF-8 として `SecretString` に変換する
+///
+/// 失敗時のエラーに平文を含めない (`FromUtf8Error` の Debug は元の bytes を含むため、
+/// `utf8_error()` だけを出す)
+///
+/// # Arguments
+/// * `plaintext` - 復号済みの bytes
+///
+/// # Returns
+/// * `Result<SecretString, HistoryDecryptError>` - 成功時は復号済みテキスト
+fn plaintext_to_secret(plaintext: Vec<u8>) -> Result<SecretString, HistoryDecryptError> {
+    String::from_utf8(plaintext)
+        .map(SecretString::from)
+        .map_err(|e| HistoryDecryptError::Utf8(format!("{:?}", e.utf8_error())))
 }
 
 // ======================================================================
@@ -480,5 +497,30 @@ mod tests {
 
         let utf8 = HistoryDecryptError::Utf8("invalid".into());
         assert_eq!(utf8.to_string(), "履歴の UTF-8 変換に失敗: invalid");
+    }
+
+    /// 不正な UTF-8 の復号結果でも、エラーに平文の bytes を含めないこと
+    #[test]
+    fn invalid_utf8_error_does_not_leak_plaintext() {
+        // 平文の一部を含む不正なシーケンス (0xFF は UTF-8 で現れない)
+        let plaintext = b"secret-token\xFF".to_vec();
+
+        let Err(e) = plaintext_to_secret(plaintext) else {
+            panic!("不正な UTF-8 は失敗すること");
+        };
+        let err = format!("{e} / {e:?}");
+
+        assert!(
+            err.contains("Utf8"),
+            "エラーが UTF-8 変換失敗であること: {err}"
+        );
+        assert!(
+            !err.contains("secret-token"),
+            "平文が混ざっていないこと: {err}"
+        );
+        assert!(
+            !err.contains("115, 101"),
+            "bytes の数値列が混ざっていないこと: {err}"
+        );
     }
 }
