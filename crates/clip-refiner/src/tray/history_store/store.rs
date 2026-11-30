@@ -175,16 +175,9 @@ impl EncryptedHistoryStore {
     ///
     /// # Returns
     /// * `Option<SecretString>` - 先頭エントリ。空の場合や復号失敗時は `None`
+    ///   (復号失敗時はエントリを残す)
     pub fn discharge_front(&mut self) -> Option<SecretString> {
-        if self.entries.is_empty() {
-            return None;
-        }
-        let entry = self.entries.remove(0);
-        self.decrypt_entry(&entry)
-            .inspect_err(|e| {
-                crate::log_error!("{e}");
-            })
-            .ok()
+        self.discharge_at(0)
     }
 
     /// 指定インデックスのエントリを取り出す
@@ -194,16 +187,18 @@ impl EncryptedHistoryStore {
     ///
     /// # Returns
     /// * `Option<SecretString>` - 排出した本文。範囲外や復号失敗時は `None`
+    ///   (復号失敗時はエントリを残す)
     pub fn discharge_at(&mut self, index: usize) -> Option<SecretString> {
-        if index >= self.entries.len() {
-            return None;
-        }
-        let entry = self.entries.remove(index);
-        self.decrypt_entry(&entry)
+        let entry = self.entries.get(index)?;
+        let text = self
+            .decrypt_entry(entry)
             .inspect_err(|e| {
                 crate::log_error!("{e}");
             })
-            .ok()
+            .ok()?;
+        // 復号に成功してから削除する
+        self.entries.remove(index);
+        Some(text)
     }
 
     /// 取り出したエントリを元のインデックスへ戻す
@@ -327,6 +322,33 @@ mod tests {
         assert_eq!(store.entries.len(), 1);
         assert_ne!(store.entries[0].ciphertext.as_slice(), secret.as_bytes());
         assert_eq!(store.entry_at(0).as_ref().map(|s| s.as_str()), Some(secret));
+    }
+
+    /// 復号に失敗したエントリは取り出しても削除されないこと
+    ///
+    /// 後続の正常なエントリには影響しない
+    #[test]
+    fn test_discharge_keeps_entry_when_decrypt_fails() {
+        let mut store = EncryptedHistoryStore::new().expect("テスト用履歴ストアの生成に失敗");
+        store.enqueue("broken", 10);
+        store.enqueue("healthy", 10);
+
+        // 先頭の暗号文を破損させる
+        for byte in &mut store.entries[0].ciphertext {
+            *byte ^= 0xff;
+        }
+
+        // 先頭・指定位置のどちらも None を返し、エントリ数は変わらない
+        assert!(store.discharge_front().is_none());
+        assert!(store.discharge_at(0).is_none());
+        assert_eq!(store.len(), 2);
+
+        // 正常なエントリは取り出せ、そのときだけ削除される
+        assert_eq!(
+            store.discharge_at(1).as_ref().map(|s| s.as_str()),
+            Some("healthy")
+        );
+        assert_eq!(store.len(), 1);
     }
 
     /// 追加・復号・重複移動・上限が正しく動作すること
