@@ -18,6 +18,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'assert.ps1')
+. (Join-Path $PSScriptRoot 'windows-target.ps1')
 
 # 署名ファイルの拡張子 (アプリ側 SIGNATURE_SUFFIX と同じ)
 $script:UpdateSignatureSuffix = '.minisig'
@@ -83,9 +84,10 @@ function Invoke-UpdateAssetSigning {
         [string]$SecretKeyPath
     )
 
+    $targetDir = Get-CargoTargetDirectory -ProjectRoot $ProjectRoot
     $assets = @(
-        Get-ChildItem -Path (Join-Path $ProjectRoot 'target\wix') -Filter "clip-refiner-$Version-*.msi" -File -ErrorAction SilentlyContinue
-        Get-ChildItem -Path (Join-Path $ProjectRoot 'target\portable') -Filter "clip-refiner-$Version-*-portable.zip" -File -ErrorAction SilentlyContinue
+        Get-ChildItem -Path (Join-Path $targetDir 'wix') -Filter "clip-refiner-$Version-*.msi" -File -ErrorAction SilentlyContinue
+        Get-ChildItem -Path (Join-Path $targetDir 'portable') -Filter "clip-refiner-$Version-*-portable.zip" -File -ErrorAction SilentlyContinue
     )
     if ($assets.Count -eq 0) {
         throw "エラー: 署名対象の更新アセットが見つかりません (version=$Version)"

@@ -26,6 +26,7 @@ Invoke-ScriptMain {
     . (Join-Path $PSScriptRoot '..\common\cargo.ps1')
     . (Join-Path $PSScriptRoot '..\common\npm.ps1')
     . (Join-Path $PSScriptRoot '..\common\parallel.ps1')
+    . (Join-Path $PSScriptRoot '..\common\windows-target.ps1')
 
     $runCoverage = $Coverage -or ($env:CLIP_REFINER_COVERAGE -eq '1')
 
@@ -115,12 +116,8 @@ Invoke-ScriptMain {
         Write-Host 'WebView E2E (Playwright) を実行中...'
         Install-NpmDependenciesIfNeeded
         Assert-NpmInstalled
-        if ($env:CARGO_TARGET_DIR) {
-            $env:CLIP_REFINER_E2E_EXE = Join-Path $env:CARGO_TARGET_DIR 'debug\ClipRefiner.exe'
-        }
-        else {
-            $env:CLIP_REFINER_E2E_EXE = Join-Path (Get-Location) 'target\debug\ClipRefiner.exe'
-        }
+        $targetDir = Get-CargoTargetDirectory -ProjectRoot (Get-Location).Path
+        $env:CLIP_REFINER_E2E_EXE = Join-Path $targetDir 'debug\ClipRefiner.exe'
         npm run test:e2e
         Assert-LastExitCode -CommandLabel 'npm run test:e2e'
         Write-Host ''

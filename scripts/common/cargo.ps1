@@ -12,6 +12,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'assert.ps1')
+. (Join-Path $PSScriptRoot 'windows-target.ps1')
 
 $script:CargoTestFeatures = 'test-helpers'
 
@@ -266,12 +267,7 @@ function Invoke-CargoLlvmCov {
     Invoke-CargoWithLinkRetry -CargoArgs $llvmCovArgs -CommandLabel 'cargo llvm-cov'
 
     if ($Open -or $Html) {
-        $targetRoot = if ($env:CARGO_TARGET_DIR) {
-            $env:CARGO_TARGET_DIR
-        }
-        else {
-            Join-Path (Get-Location) 'target'
-        }
+        $targetRoot = Get-CargoTargetDirectory -ProjectRoot (Get-Location).Path
         $reportPath = Join-Path $targetRoot 'llvm-cov\html\index.html'
         if (Test-Path -LiteralPath $reportPath) {
             Write-Host "HTML レポート: $reportPath"

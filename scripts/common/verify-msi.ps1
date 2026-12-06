@@ -112,9 +112,9 @@ function Resolve-BuiltMsiPath {
         return (Resolve-Path -LiteralPath $MsiPath).Path
     }
 
-    $wixDir = Join-Path $ProjectRoot 'target\wix'
+    $wixDir = Join-Path (Get-CargoTargetDirectory -ProjectRoot $ProjectRoot) 'wix'
     if (-not (Test-Path -LiteralPath $wixDir)) {
-        throw "エラー: target\wix が見つかりません。先に build-msi.ps1 を実行してください"
+        throw "エラー: $wixDir が見つかりません。先に build-msi.ps1 を実行してください"
     }
 
     $escapedVersion = [regex]::Escape($Version)

@@ -147,7 +147,7 @@ $($_.Exception.Message)
     Write-Host ''
 
     $version = Get-WorkspaceVersion -ProjectRoot $ProjectRoot
-    $portableRoot = Join-Path $ProjectRoot 'target\portable'
+    $portableRoot = Join-Path $cargoTargetDir 'portable'
     New-Item -ItemType Directory -Path $portableRoot -Force | Out-Null
 
     foreach ($triple in $targets) {

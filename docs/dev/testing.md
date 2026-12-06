@@ -187,7 +187,7 @@ npm run test:e2e
 | `quick_selector.spec.ts` | 検索・矢印 / Enter・Escape、カテゴリ見出しの開閉と再表示時の復元、`Ctrl+Enter` による自動変換への切替 (連続記録中を含む)、お気に入り順と `Ctrl+Shift+↑/↓` 並べ替えの保存 |
 | `clip_selector.spec.ts` | 空表示・検索・矢印 / Enter・Escape、`×` による行内の削除確認と Esc での取り消し、並べ替えボタン、テンプレートバッジ、画像のサムネイルとホバープレビュー |
 
-ハーネスは `ClipRefiner.exe --e2e-window settings|quick|clip` を一時設定ディレクトリ (`CLIP_REFINER_CONFIG_DIR`) で起動し、stdout の `E2E_READY` のあと Playwright が CDP 接続する。実行ファイルパスは `CLIP_REFINER_E2E_EXE` で上書きできる (未設定時は `target/debug/ClipRefiner.exe`)。失敗したテストは `fixtures.ts` が手動で記録した Playwright トレースを `test-results/**/trace.zip` に残す (`npx playwright show-trace`)。
+ハーネスは `ClipRefiner.exe --e2e-window settings|quick|clip` を一時設定ディレクトリ (`CLIP_REFINER_CONFIG_DIR`) で起動し、stdout の `E2E_READY` のあと Playwright が CDP 接続する。実行ファイルパスは `CLIP_REFINER_E2E_EXE` で上書きできる (未設定時は Cargo の target ディレクトリの `debug/ClipRefiner.exe`)。失敗したテストは `fixtures.ts` が手動で記録した Playwright トレースを `test-results/**/trace.zip` に残す (`npx playwright show-trace`)。
 
 ハーネスは終了時に、一時設定ディレクトリと `%TEMP%` の `ClipRefiner-WebView2-e2e-<ポート>` (全 `WebView` で共有する WebView2 のデータ) を削除する。強制終了で残った分は、次の実行の開始時 (`e2e/support/global_setup.ts`) に、作成から 10 分以上たったものだけ削除する。
 
@@ -392,7 +392,7 @@ cargo install cargo-llvm-cov --locked
 - 集計から `tests/`・`test_helpers/`・`*_tests.rs` / `tests.rs` を除外し、本番ソースの厚みを見やすくする
 - doctests は `cargo-llvm-cov` では不安定なためカバレッジ対象外とし、スクリプト末尾で通常の `cargo test --doc` を別実行する
 - UI ロジックテストは `CLIP_REFINER_REQUIRE_NODE=1` で必須化する (`test.ps1` と同様)
-- HTML 出力先は `target/llvm-cov/html/index.html` (`CARGO_TARGET_DIR` 設定時はその配下。Git 管理外)
+- HTML 出力先は `target/llvm-cov/html/index.html` (出力先を変更している場合はその配下。Git 管理外)
 
 薄いモジュールを探すときは、要約の低いファイルから HTML の行ハイライトへ進むとよい。
 

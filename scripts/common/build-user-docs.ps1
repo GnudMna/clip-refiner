@@ -10,6 +10,7 @@
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot 'assert.ps1')
+. (Join-Path $PSScriptRoot 'windows-target.ps1')
 
 # mdBook 0.5 以降は静的ファイル名にハッシュが付き、版で出力が変わるため固定する
 $script:UserDocsMdBookVersion = '0.5.4'
@@ -215,8 +216,9 @@ function Invoke-UserDocsBuild {
     Assert-MdBookInstalled
 
     $sourceDir = Join-Path $ProjectRoot 'docs\user'
-    $stagingDir = Join-Path $ProjectRoot 'target\user-docs-src'
-    $outputDir = Join-Path $ProjectRoot 'target\user-docs'
+    $targetDir = Get-CargoTargetDirectory -ProjectRoot $ProjectRoot
+    $stagingDir = Join-Path $targetDir 'user-docs-src'
+    $outputDir = Join-Path $targetDir 'user-docs'
 
     Write-Host '利用者向けドキュメントを生成しています (mdBook)...'
 
