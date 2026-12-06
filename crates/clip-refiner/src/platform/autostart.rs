@@ -10,22 +10,49 @@ use crate::consts;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+/// タスク マネージャーの「スタートアップ アプリ」での有効・無効が記録されるキー
+const STARTUP_APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
 // ======================================================================
 // パブリック関数
 // ======================================================================
 /// ログイン時の自動起動が有効かどうかを返す
 ///
+/// Run キーへの登録に加え、タスク マネージャーで無効化されていないことも条件とする
+///
 /// # Returns
-/// * `bool` - 現在の実行ファイルが Run キーに登録されている場合は `true`
+/// * `bool` - 現在の実行ファイルが Run キーに登録され、かつ無効化されていない場合は `true`
 pub fn is_enabled() -> bool {
     let Ok(exe_path) = current_exe_path() else {
         return false;
     };
 
     match read_run_value() {
-        Ok(Some(value)) => paths_match(&value, &exe_path),
+        Ok(Some(value)) => paths_match(&value, &exe_path) && !is_disabled_by_user(),
         _ => false,
     }
+}
+
+/// 移動・削除された実行ファイルを指す古い Run の値を削除する
+///
+/// ポータブル版のフォルダ移動後に残った値が、存在しない実行ファイルを起動し続けるのを防ぐ。
+/// 現在の実行ファイルを指す値や、実行ファイルが存在するパスの値は変更しない
+///
+/// # Returns
+/// * `Result<()>` - 確認と削除に成功した場合は `Ok(())`、失敗した場合は `Err` を返す
+pub fn remove_stale_entry() -> Result<()> {
+    let Some(registered) = read_run_value()? else {
+        return Ok(());
+    };
+    let exe_path = current_exe_path()?;
+
+    if paths_match(&registered, &exe_path) || !is_confirmed_missing(&registered) {
+        return Ok(());
+    }
+
+    delete_run_value()?;
+    delete_approved_value()
 }
 
 /// ログイン時の自動起動を有効または無効にする
@@ -36,17 +63,18 @@ pub fn is_enabled() -> bool {
 /// # Returns
 /// * `Result<()>` - 設定変更に成功した場合は `Ok(())`、失敗した場合は `Err` を返す
 pub fn set_enabled(enabled: bool) -> Result<()> {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let run = hkcu
-        .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_READ)
-        .context("自動起動レジストリキーのオープンに失敗")?;
-
     if enabled {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let run = hkcu
+            .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_READ)
+            .context("自動起動レジストリキーのオープンに失敗")?;
         let exe_path = current_exe_path()?;
         run.set_value(run_value_name(), &format_run_value(&exe_path))
             .context("自動起動レジストリ値の書き込みに失敗")?;
+        // 無効化の記録は Run の値を作り直しても残るため、明示的に消して有効に戻す
+        delete_approved_value()?;
     } else {
-        let _ = run.delete_value(run_value_name());
+        delete_run_value()?;
     }
 
     Ok(())
@@ -55,6 +83,71 @@ pub fn set_enabled(enabled: bool) -> Result<()> {
 // ======================================================================
 // プライベート関数
 // ======================================================================
+/// パスが存在しないと確定できるかどうかを返す
+///
+/// 未接続のドライブ・ロック中のボリューム・切断中のネットワーク共有など、アクセスできないだけの
+/// 場合は `false` を返す。ドライブのルートが存在し、かつパス自体の不在を確認できた場合だけ `true`
+fn is_confirmed_missing(path: &Path) -> bool {
+    let Some(root) = path.ancestors().last() else {
+        return false;
+    };
+
+    // UNC パスは切断中との区別がつかないため対象外
+    if root.to_string_lossy().starts_with(r"\\") {
+        return false;
+    }
+
+    matches!(root.try_exists(), Ok(true)) && matches!(path.try_exists(), Ok(false))
+}
+
+/// Run キーの値を削除する (存在しない場合は成功扱い)
+fn delete_run_value() -> Result<()> {
+    delete_value_if_exists(RUN_KEY, "自動起動レジストリ値の削除に失敗")
+}
+
+/// `StartupApproved` の値を削除する (存在しない場合は成功扱い)
+///
+/// 値がない状態はタスク マネージャー上で有効として扱われる
+fn delete_approved_value() -> Result<()> {
+    delete_value_if_exists(STARTUP_APPROVED_KEY, "スタートアップ承認状態の削除に失敗")
+}
+
+/// 指定キーから自動起動の値を削除する (キーや値が存在しない場合は成功扱い)
+fn delete_value_if_exists(key: &str, message: &'static str) -> Result<()> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let subkey = match hkcu.open_subkey_with_flags(key, KEY_SET_VALUE) {
+        Ok(subkey) => subkey,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).context(message),
+    };
+
+    match subkey.delete_value(run_value_name()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).context(message),
+    }
+}
+
+/// タスク マネージャーで無効化されているかどうかを返す
+///
+/// 読み取りに失敗した場合や記録がない場合は、無効化されていないとみなす
+fn is_disabled_by_user() -> bool {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey_with_flags(STARTUP_APPROVED_KEY, KEY_READ) else {
+        return false;
+    };
+
+    key.get_raw_value(run_value_name())
+        .is_ok_and(|value| approved_data_is_disabled(&value.bytes))
+}
+
+/// `StartupApproved` の値データが無効化を表すかどうかを返す
+///
+/// 先頭バイトの最下位ビットが 1 (`0x03` / `0x07` など) で無効、0 (`0x02` / `0x06`) で有効
+fn approved_data_is_disabled(data: &[u8]) -> bool {
+    data.first().is_some_and(|flag| flag & 1 == 1)
+}
+
 /// Run キーの値名を返す
 ///
 /// 開発版 (debug ビルド) は製品版の登録を上書き・削除しないよう別名にする
@@ -227,6 +320,38 @@ mod tests {
             parse_run_value(r"C:\Program Files\ClipRefiner.exe"),
             PathBuf::from(r"C:\Program Files\ClipRefiner.exe")
         );
+    }
+
+    /// `StartupApproved` の先頭バイトが奇数のときだけ無効と判定すること
+    #[test]
+    fn approved_data_flag_decides_disabled() {
+        // タスク マネージャーでの有効化 (02 / 06) は有効
+        assert!(!approved_data_is_disabled(&[0x02, 0, 0, 0]));
+        assert!(!approved_data_is_disabled(&[0x06, 0, 0, 0]));
+        // 無効化 (03 / 07) は無効
+        assert!(approved_data_is_disabled(&[0x03, 0, 0, 0]));
+        assert!(approved_data_is_disabled(&[0x07, 0, 0, 0]));
+        // 空データは無効化とみなさない
+        assert!(!approved_data_is_disabled(&[]));
+    }
+
+    /// ルートが存在しない場合や UNC パスは、不在と確定せず削除対象にしないこと
+    #[test]
+    fn is_confirmed_missing_requires_reachable_root() {
+        // 存在しないドライブ (未接続の USB など)
+        assert!(!is_confirmed_missing(Path::new(r"Q:\Apps\ClipRefiner.exe")));
+        // UNC パス
+        assert!(!is_confirmed_missing(Path::new(
+            r"\\server\share\ClipRefiner.exe"
+        )));
+    }
+
+    /// ドライブのルートが存在し、パスだけが無い場合は不在と確定すること
+    #[test]
+    fn is_confirmed_missing_detects_missing_file_on_existing_drive() {
+        let missing = std::env::temp_dir().join("clip-refiner-no-such-dir/ClipRefiner.exe");
+        assert!(is_confirmed_missing(&missing));
+        assert!(!is_confirmed_missing(&std::env::current_exe().unwrap()));
     }
 
     /// 書き込んだ値を読み取ると元のパスに戻ること
