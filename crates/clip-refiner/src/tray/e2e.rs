@@ -56,12 +56,13 @@ pub fn is_active() -> bool {
 
 /// CDP ポート番号を環境変数から読む
 ///
+/// 通常起動の `WebView` を環境変数だけで外部から操作できないよう、E2E モード以外では無視する
+///
 /// # Returns
-/// * `Option<u16>` - 有効なポートが指定されていればその値
+/// * `Option<u16>` - E2E モードで有効なポートが指定されていればその値
 pub fn cdp_port() -> Option<u16> {
-    let raw = std::env::var(consts::ENV_E2E_CDP_PORT).ok()?;
-    let port: u16 = raw.parse().ok()?;
-    (port > 0).then_some(port)
+    let raw = std::env::var(consts::ENV_E2E_CDP_PORT).ok();
+    parse_cdp_port(is_active(), raw.as_deref())
 }
 
 /// `WebView2` に渡す追加ブラウザ引数 (CDP 有効時のみ)
@@ -99,4 +100,39 @@ pub fn signal_ready() {
     let mut stdout = std::io::stdout();
     let _ = writeln!(stdout, "{E2E_READY_MARKER}");
     let _ = stdout.flush();
+}
+
+// ======================================================================
+// プライベート関数
+// ======================================================================
+/// E2E モードのときだけ、環境変数の値を CDP ポート番号として解釈する
+fn parse_cdp_port(active: bool, raw: Option<&str>) -> Option<u16> {
+    if !active {
+        return None;
+    }
+    let port: u16 = raw?.parse().ok()?;
+    (port > 0).then_some(port)
+}
+
+// ======================================================================
+// テスト
+// ======================================================================
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// E2E モード以外ではポート指定を無視すること
+    #[test]
+    fn cdp_port_is_ignored_outside_e2e_mode() {
+        assert_eq!(parse_cdp_port(false, Some("9222")), None);
+    }
+
+    /// E2E モードでは正の整数だけを受け付けること
+    #[test]
+    fn cdp_port_accepts_only_positive_number_in_e2e_mode() {
+        assert_eq!(parse_cdp_port(true, Some("9222")), Some(9222));
+        assert_eq!(parse_cdp_port(true, Some("0")), None);
+        assert_eq!(parse_cdp_port(true, Some("abc")), None);
+        assert_eq!(parse_cdp_port(true, None), None);
+    }
 }

@@ -544,9 +544,6 @@ mod tests {
     /// 全 `WebView` が同じ共有データディレクトリ名を使うこと
     #[test]
     fn webview_data_dir_name_is_shared() {
-        if crate::tray::e2e::cdp_port().is_some() {
-            return;
-        }
         assert_eq!(
             webview_data_dir_name(),
             format!("{}-WebView2", consts::APP_NAME)
