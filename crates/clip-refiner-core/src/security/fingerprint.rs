@@ -11,15 +11,19 @@ static SESSION_KEY: OnceLock<[u8; blake3::KEY_LEN]> = OnceLock::new();
 
 /// 指紋用セッション鍵を返す
 ///
-/// 初回呼び出し時に OS の乱数で生成する。乱数取得に失敗した場合は全ゼロ鍵に退避する
-/// (履歴ストアの鍵生成が先に失敗するため通常は到達しない)
+/// 初回呼び出し時に OS の乱数で生成する。乱数取得に失敗した場合は警告ログを出したうえで
+/// 全ゼロ鍵に退避する (履歴ストアの鍵生成が先に失敗するため通常は到達しない)
 ///
 /// # Returns
 /// * `&'static [u8; blake3::KEY_LEN]` - セッション鍵
 fn session_key() -> &'static [u8; blake3::KEY_LEN] {
     SESSION_KEY.get_or_init(|| {
         let mut key = [0u8; blake3::KEY_LEN];
-        if getrandom::fill(&mut key).is_err() {
+        if let Err(e) = getrandom::fill(&mut key) {
+            tracing::warn!(
+                "指紋用セッション鍵の乱数取得に失敗したため全ゼロ鍵で代替 (指紋は鍵なしハッシュ相当になる): {:?}",
+                e
+            );
             key = [0u8; blake3::KEY_LEN];
         }
         key
