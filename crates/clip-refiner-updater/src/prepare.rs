@@ -3,7 +3,7 @@
 //! インストール先には触れない。ここで失敗・中断しても、動作中のアプリに影響しない
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use zip::ZipArchive;
@@ -15,6 +15,16 @@ use super::signature::{
 use super::types::{AvailableUpdate, PreparedPackage};
 use super::verify::{download_and_verify, validate_asset_name};
 use super::{GITHUB_BASE_URL, RELEASE_OWNER, RELEASE_REPO, UPDATE_WORK_DIR_NAME};
+
+// ======================================================================
+// 定数
+// ======================================================================
+/// ZIP のエントリ数の上限
+const MAX_ZIP_ENTRIES: usize = 10_000;
+/// ZIP の展開後の合計サイズの上限 (1 GiB)
+///
+/// ポータブル ZIP の想定サイズを大きく上回る展開でディスクを圧迫しないための上限
+const MAX_ZIP_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
 
 // ======================================================================
 // パブリック関数
@@ -233,6 +243,13 @@ fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), UpdateErr
         UpdateError::ZipInvalid
     })?;
 
+    if archive.len() > MAX_ZIP_ENTRIES {
+        tracing::warn!("ZIP のエントリ数が上限を超過: {}", archive.len());
+        return Err(UpdateError::ZipInvalid);
+    }
+
+    // 宣言サイズは偽れるため、実際に書き込んだ量でも上限を守る
+    let mut remaining = MAX_ZIP_EXTRACTED_BYTES;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|err| {
             tracing::warn!("ZIP エントリ取得失敗: {err}");
@@ -240,10 +257,10 @@ fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), UpdateErr
         })?;
         let Some(enclosed) = entry.enclosed_name() else {
             tracing::warn!(
-                "不正な ZIP エントリ名をスキップ: {}",
+                "不正な ZIP エントリ名を拒否: {}",
                 String::from_utf8_lossy(entry.name_raw())
             );
-            continue;
+            return Err(UpdateError::ZipInvalid);
         };
         let out_path = dest_dir.join(enclosed);
 
@@ -266,10 +283,16 @@ fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), UpdateErr
             tracing::warn!("ZIP 出力ファイル作成失敗: {err}");
             UpdateError::ZipExtract
         })?;
-        io::copy(&mut entry, &mut out_file).map_err(|err| {
-            tracing::warn!("ZIP 展開書き込み失敗: {err}");
-            UpdateError::ZipExtract
-        })?;
+        let written =
+            io::copy(&mut (&mut entry).take(remaining + 1), &mut out_file).map_err(|err| {
+                tracing::warn!("ZIP 展開書き込み失敗: {err}");
+                UpdateError::ZipExtract
+            })?;
+        if written > remaining {
+            tracing::warn!("ZIP の展開後サイズが上限を超過: max={MAX_ZIP_EXTRACTED_BYTES}");
+            return Err(UpdateError::ZipInvalid);
+        }
+        remaining -= written;
     }
 
     Ok(())
@@ -348,9 +371,9 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// Zip Slip なエントリを展開先外へ書かないようにすること
+    /// Zip Slip なエントリを含む ZIP を、展開先外へ書かずに拒否すること
     #[test]
-    fn extract_zip_archive_skips_zip_slip_entries() {
+    fn extract_zip_archive_rejects_zip_slip_entries() {
         let root = std::env::temp_dir().join(format!(
             "clip-refiner-update-test-slip-{}",
             std::process::id()
@@ -377,9 +400,44 @@ mod tests {
             writer.finish().expect("finish zip");
         }
 
-        extract_zip_archive(&zip_path, &dest).expect("extract");
-        assert!(dest.join("safe.txt").is_file());
+        assert_eq!(
+            extract_zip_archive(&zip_path, &dest),
+            Err(UpdateError::ZipInvalid)
+        );
         assert!(!root.join("evil.txt").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// エントリ数が上限を超える ZIP を拒否すること
+    #[test]
+    fn extract_zip_archive_rejects_too_many_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "clip-refiner-update-test-many-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("temp dir");
+        let zip_path = root.join("many.zip");
+        let dest = root.join("out");
+
+        {
+            let file = File::create(&zip_path).expect("zip create");
+            let mut writer = ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            for i in 0..=MAX_ZIP_ENTRIES {
+                writer
+                    .start_file(format!("f{i}.txt"), options)
+                    .expect("start file");
+            }
+            writer.finish().expect("finish zip");
+        }
+
+        assert_eq!(
+            extract_zip_archive(&zip_path, &dest),
+            Err(UpdateError::ZipInvalid)
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
