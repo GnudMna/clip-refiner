@@ -215,7 +215,7 @@ Rust 側 (`tray/selector/`) は CSS とバンドル JS をインライン展開�
 
 | `scripts/windows/` | 役割 |
 | :--- | :--- |
-| `check.ps1` | 品質チェック一式 (`-Coverage` でカバレッジ付きテストに切替可) |
+| `check.ps1` | 品質チェック一式 (`-Coverage` でカバレッジ付きテストに切替可、`-Quick` で変更に関係するレーンだけ実行) |
 | `format.ps1` | rustfmt + Prettier 整形、markdownlint の自動修正 |
 | `test.ps1` / `clippy.ps1` / `coverage.ps1` | 個別の Cargo コマンド (カバレッジは `cargo-llvm-cov`) |
 | `fuzz.ps1` | パーサ系変換のファジング (`cargo-fuzz`。`check.ps1` には含めない) |
