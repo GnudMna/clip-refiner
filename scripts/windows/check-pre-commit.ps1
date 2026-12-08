@@ -17,16 +17,16 @@ if ($env:CLIP_REFINER_SKIP_HOOK -eq '1') {
 
 . (Join-Path $PSScriptRoot '..\common\cd-project-root.ps1')
 . (Join-Path $PSScriptRoot '..\common\cargo.ps1')
-. (Join-Path $PSScriptRoot '..\common\npm.ps1')
+. (Join-Path $PSScriptRoot '..\common\pnpm.ps1')
 
 Write-Host 'pre-commit: コード整形を検証中...'
 try {
     Invoke-CargoFmtCheck
-    Invoke-NpmScript -Name 'format:check'
+    Invoke-PnpmScript -Name 'format:check'
 } catch {
     Write-Host ''
     Write-Host $_.Exception.Message
-    Write-Host '  修正: cargo fmt / npm run format または ./scripts/windows/format.ps1'
+    Write-Host '  修正: cargo fmt / pnpm run format または ./scripts/windows/format.ps1'
     Write-Host '  スキップ: git commit --no-verify'
     exit 1
 }

@@ -129,7 +129,7 @@ git branch -m <prefix>/<kebab-case>
 
 TypeScript の整形・静的検査・型チェックは ESLint / Prettier / `tsc` の設定に従う ([TypeScript リンター](testing.md#typescript-リンター-eslint--prettier))。Markdown の書式は markdownlint で検証する ([Markdown リンター](testing.md#markdown-リンター-markdownlint))。
 
-`.claude/settings.json` は共有の権限設定で、`.env` の読み書きと `*.bundle.js`・`keys/` の直接編集を拒否し、`git push` は確認を挟む。応答の終了時に Stop フックが、`src/ui/` に未コミットの `.ts` 変更があれば `npm run build:ui` を 1 回実行する。読み取り系の Git コマンドと `git fetch` は許可する。個人用の上書きは `.claude/settings.local.json` に置く (Git 管理外)。
+`.claude/settings.json` は共有の権限設定で、`.env` の読み書きと `*.bundle.js`・`keys/` の直接編集を拒否し、`git push` は確認を挟む。応答の終了時に Stop フックが、`src/ui/` に未コミットの `.ts` 変更があれば `pnpm run build:ui` を 1 回実行する。読み取り系の Git コマンドと `git fetch` は許可する。個人用の上書きは `.claude/settings.local.json` に置く (Git 管理外)。
 
 ## ドキュメントの配置
 
@@ -166,8 +166,8 @@ TypeScript の整形・静的検査・型チェックは ESLint / Prettier / `ts
 | 既定ホットキー | README のホットキー表、`docs/user/configuration.md` の `[hotkeys]` |
 | 利用者向けの挙動 | README / `docs/user/` の該当節、[CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` |
 | README のクイックスタート | `docs/user/introduction.md` の「はじめて使う」 |
-| UI の TypeScript (`src/ui/`) | 再生成した `*.bundle.js` (`npm run build:ui`。`tests/flow/ui_bundle.rs` が検出) |
-| WebView と受け渡す JSON の Rust 型 (設定スナップショット・`SettingsPatch`・IPC メッセージなど) | `crates/clip-refiner/src/ui/ipc.ts` の型宣言 (Rust 側とのずれは `cargo test` の `tray::settings::webview_contract_tests`、UI 側の使い方とのずれは `npm run typecheck` が検出する)。IPC メッセージの種類を足したら、同テストのサンプルにも足す |
+| UI の TypeScript (`src/ui/`) | 再生成した `*.bundle.js` (`pnpm run build:ui`。`tests/flow/ui_bundle.rs` が検出) |
+| WebView と受け渡す JSON の Rust 型 (設定スナップショット・`SettingsPatch`・IPC メッセージなど) | `crates/clip-refiner/src/ui/ipc.ts` の型宣言 (Rust 側とのずれは `cargo test` の `tray::settings::webview_contract_tests`、UI 側の使い方とのずれは `pnpm run typecheck` が検出する)。IPC メッセージの種類を足したら、同テストのサンプルにも足す |
 | ディレクトリ・ファイルの移動 / 改名 / 削除 | [アーキテクチャ](architecture.md) の構成図と表 (`tests/flow/architecture_doc.rs` が実在しないパスを検出) |
 
 アプリケーションとして提供しているため、ライブラリ (`clip-refiner-core` など) の公開 API の変更は CHANGELOG に書かない ([CHANGELOG の書き方](#changelog-の書き方))。設定スキーマ変更は **Settings** 節に移行方法を記載する。

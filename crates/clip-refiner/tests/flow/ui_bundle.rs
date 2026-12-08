@@ -119,7 +119,7 @@ fn committed_ui_bundles_match_sources() {
 
     assert!(
         stale.is_empty(),
-        "UI バンドルがソースと同期していない。`npm run build:ui` で再生成してコミットすること:\n  {}",
+        "UI バンドルがソースと同期していない。`pnpm run build:ui` で再生成してコミットすること:\n  {}",
         stale.join("\n  ")
     );
 }

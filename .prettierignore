@@ -8,3 +8,4 @@ crates/clip-refiner/src/ui/**/*.bundle.js
 *.json
 *.jsonc
 *.hbs
+pnpm-lock.yaml

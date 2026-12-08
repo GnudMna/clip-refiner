@@ -25,7 +25,5 @@
         "catalog",
         "catalogReferences",
         "cycles"
-    ],
-    // markdownlint-cli2 が同梱するライブラリを直接読む (カスタムルール用)
-    "ignoreDependencies": ["markdownlint"]
+    ]
 }

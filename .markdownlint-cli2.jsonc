@@ -1,4 +1,4 @@
-// Markdown の静的検査 (`npm run lint:md`)。規約は .claude/rules/docs.md
+// Markdown の静的検査 (`pnpm run lint:md`)。規約は .claude/rules/docs.md
 {
     "config": {
         "default": true,

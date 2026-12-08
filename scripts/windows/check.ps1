@@ -1,8 +1,8 @@
 # ========================================================================
 # Script Name : check.ps1
-# Description : Windows 用の品質チェック (fmt / clippy / rustdoc / deny / npm audit / UI バンドル最新性 / eslint / prettier / tsc / knip / UI カバレッジ / markdownlint / test / e2e)
+# Description : Windows 用の品質チェック (fmt / clippy / rustdoc / deny / pnpm audit / UI バンドル最新性 / eslint / prettier / tsc / knip / UI カバレッジ / markdownlint / test / e2e)
 # Usage       : ./check.ps1 [-Coverage] [-SkipE2E]
-# Requires    : PowerShell 7.0+, Node.js (npm), WebView2 Runtime (E2E)
+# Requires    : PowerShell 7.0+, Node.js (pnpm), WebView2 Runtime (E2E)
 #               -Coverage 時は cargo-llvm-cov と llvm-tools-preview も必要
 #               -SkipE2E は WebView E2E だけを省く (pre-push フックが指定する)
 #               対話 GUI セッションが無い場合は E2E を自動でスキップする
@@ -24,7 +24,7 @@ $ErrorActionPreference = 'Stop'
 Invoke-ScriptMain {
     . (Join-Path $PSScriptRoot '..\common\cd-project-root.ps1')
     . (Join-Path $PSScriptRoot '..\common\cargo.ps1')
-    . (Join-Path $PSScriptRoot '..\common\npm.ps1')
+    . (Join-Path $PSScriptRoot '..\common\pnpm.ps1')
     . (Join-Path $PSScriptRoot '..\common\parallel.ps1')
     . (Join-Path $PSScriptRoot '..\common\windows-target.ps1')
 
@@ -36,13 +36,13 @@ Invoke-ScriptMain {
     Write-Host 'Node.js を検証中...'
     Assert-NodeInstalled
     $env:CLIP_REFINER_REQUIRE_NODE = '1'
-    # npm ci はレーン内で走らせると node_modules を書き換えながら cargo のテストが読むため、先に済ませる
-    Install-NpmDependenciesIfNeeded
+    # pnpm install --frozen-lockfile はレーン内で走らせると node_modules を書き換えながら cargo のテストが読むため、先に済ませる
+    Install-PnpmDependenciesIfNeeded
     Write-Host ''
 
-    # cargo 系と npm 系は互いに依存しないため並列に実行する (レーン内は直列で、最初の失敗で止まる)。
+    # cargo 系と pnpm 系は互いに依存しないため並列に実行する (レーン内は直列で、最初の失敗で止まる)。
     # cargo 同士は target ディレクトリのロックを取り合うので、1 つのレーンにまとめる
-    Write-Host 'cargo 系 (rust) と npm 系 (npm) を並列に実行しています...'
+    Write-Host 'cargo 系 (rust) と pnpm 系 (pnpm) を並列に実行しています...'
     Write-Host ''
     $commonDir = Join-Path $PSScriptRoot '..\common'
     Invoke-ParallelLanes -ArgumentList @($commonDir, $runCoverage) -Lanes @(
@@ -78,13 +78,13 @@ Invoke-ScriptMain {
             }
         },
         @{
-            Name   = 'npm'
+            Name   = 'pnpm'
             Script = {
                 param($CommonDir, $RunCoverage)
-                . (Join-Path $CommonDir 'npm.ps1')
+                . (Join-Path $CommonDir 'pnpm.ps1')
 
-                Write-Host 'npm 依存の脆弱性監査を実行中...'
-                Invoke-NpmAudit
+                Write-Host 'pnpm 依存の脆弱性監査を実行中...'
+                Invoke-PnpmAudit
 
                 Write-Host 'TypeScript リンターを実行中...'
                 Invoke-TypeScriptLintCheck
@@ -114,12 +114,12 @@ Invoke-ScriptMain {
         Write-Host ''
 
         Write-Host 'WebView E2E (Playwright) を実行中...'
-        Install-NpmDependenciesIfNeeded
-        Assert-NpmInstalled
+        Install-PnpmDependenciesIfNeeded
+        Assert-PnpmInstalled
         $targetDir = Get-CargoTargetDirectory -ProjectRoot (Get-Location).Path
         $env:CLIP_REFINER_E2E_EXE = Join-Path $targetDir 'debug\ClipRefiner.exe'
-        npm run test:e2e
-        Assert-LastExitCode -CommandLabel 'npm run test:e2e'
+        pnpm run test:e2e
+        Assert-LastExitCode -CommandLabel 'pnpm run test:e2e'
         Write-Host ''
     }
 

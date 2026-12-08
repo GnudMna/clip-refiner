@@ -48,7 +48,7 @@ pub fn run_js_script_at(working_dir: &Path, script: &Path) {
 
 /// リポジトリの `node_modules` にある TypeScript で型チェックだけを行う (`tsc --noEmit -p`)
 ///
-/// Node.js または `typescript` パッケージ (`npm ci` で入る) が無いときは
+/// Node.js または `typescript` パッケージ (`pnpm install --frozen-lockfile` で入る) が無いときは
 /// `CLIP_REFINER_REQUIRE_NODE=1` のときのみ失敗する
 ///
 /// # Arguments
@@ -63,10 +63,12 @@ pub fn run_typescript_check(project: &Path) {
     if !tsc.is_file() {
         assert!(
             !require_node(),
-            "TypeScript が見つかりません ({})。リポジトリ直下で `npm ci` を実行してください",
+            "TypeScript が見つかりません ({})。リポジトリ直下で `pnpm install --frozen-lockfile` を実行してください",
             tsc.display()
         );
-        eprintln!("note: {label} の型チェックをスキップ (`npm ci` 未実行で TypeScript が無い)");
+        eprintln!(
+            "note: {label} の型チェックをスキップ (`pnpm install --frozen-lockfile` 未実行で TypeScript が無い)"
+        );
         return;
     }
 

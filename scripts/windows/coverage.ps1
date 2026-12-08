@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 Invoke-ScriptMain {
     . (Join-Path $PSScriptRoot '..\common\cd-project-root.ps1')
     . (Join-Path $PSScriptRoot '..\common\cargo.ps1')
-    . (Join-Path $PSScriptRoot '..\common\npm.ps1')
+    . (Join-Path $PSScriptRoot '..\common\pnpm.ps1')
 
     Write-Host 'カバレッジ計測付きテストを実行しています...'
     Write-Host ''

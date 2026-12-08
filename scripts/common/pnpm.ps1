@@ -1,8 +1,8 @@
 # ========================================================================
-# Script Name : npm.ps1
-# Description : Node.js / npm コマンドの共通ラッパー (ドットソース用)
-# Usage       : . (Join-Path $PSScriptRoot 'npm.ps1')
-# Requires    : PowerShell 7.0+, Node.js (npm)
+# Script Name : pnpm.ps1
+# Description : Node.js / pnpm コマンドの共通ラッパー (ドットソース用)
+# Usage       : . (Join-Path $PSScriptRoot 'pnpm.ps1')
+# Requires    : PowerShell 7.0+, Node.js (pnpm)
 # ========================================================================
 
 #requires -Version 7.0
@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'assert.ps1')
 
-# Node.js / npm のディレクトリを PATH に追加する (インストール済みだが PATH 未設定の場合)
+# Node.js のディレクトリを PATH に追加する (インストール済みだが PATH 未設定の場合)
 function Initialize-NodeJsPath {
     [CmdletBinding()]
     param()
@@ -56,17 +56,17 @@ function Initialize-NodeJsPath {
     }
 }
 
-# npm が利用可能であることを検証する
-function Assert-NpmInstalled {
+# pnpm が利用可能であることを検証する
+function Assert-PnpmInstalled {
     [CmdletBinding()]
     param()
 
     Initialize-NodeJsPath
 
-    if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+    if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
         throw @(
-            'エラー: npm が見つかりません',
-            'Node.js をインストールしてください: https://nodejs.org/'
+            'エラー: pnpm が見つかりません',
+            'Node.js と pnpm をインストールしてください: https://pnpm.io/installation'
         ) -join [Environment]::NewLine
     }
 }
@@ -81,7 +81,7 @@ function Assert-NodeInstalled {
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
         throw @(
             'エラー: node が見つかりません',
-            'Node.js をインストールしてください: https://nodejs.org/'
+            'Node.js と pnpm をインストールしてください: https://pnpm.io/installation'
         ) -join [Environment]::NewLine
     }
 
@@ -89,59 +89,59 @@ function Assert-NodeInstalled {
     Assert-LastExitCode -CommandLabel 'node --version'
 }
 
-# 最後にインストールした時点の package-lock.json (なければ package.json) のハッシュを記録するファイル
-$script:NpmInstallStampPath = Join-Path 'node_modules' '.clip-refiner-install-hash'
+# 最後にインストールした時点の pnpm-lock.yaml (なければ package.json) のハッシュを記録するファイル
+$script:PnpmInstallStampPath = Join-Path 'node_modules' '.clip-refiner-install-hash'
 
-# 依存定義ファイル (package-lock.json、なければ package.json) の SHA-256 を返す
-function Get-NpmDependencyHash {
+# 依存定義ファイル (pnpm-lock.yaml、なければ package.json) の SHA-256 を返す
+function Get-PnpmDependencyHash {
     [CmdletBinding()]
     param()
 
-    $source = if (Test-Path -LiteralPath 'package-lock.json') { 'package-lock.json' } else { 'package.json' }
+    $source = if (Test-Path -LiteralPath 'pnpm-lock.yaml') { 'pnpm-lock.yaml' } else { 'package.json' }
     return (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
 }
 
-# node_modules がない、または前回のインストール後に package-lock.json が変わっていれば
-# npm ci で依存関係をインストールする
-function Install-NpmDependenciesIfNeeded {
+# node_modules がない、または前回のインストール後に pnpm-lock.yaml が変わっていれば
+# pnpm install --frozen-lockfile で依存関係をインストールする
+function Install-PnpmDependenciesIfNeeded {
     [CmdletBinding()]
     param()
 
-    Assert-NpmInstalled
+    Assert-PnpmInstalled
 
-    $currentHash = Get-NpmDependencyHash
-    if (Test-Path -LiteralPath $script:NpmInstallStampPath) {
-        $installedHash = (Get-Content -LiteralPath $script:NpmInstallStampPath -Raw).Trim()
+    $currentHash = Get-PnpmDependencyHash
+    if (Test-Path -LiteralPath $script:PnpmInstallStampPath) {
+        $installedHash = (Get-Content -LiteralPath $script:PnpmInstallStampPath -Raw).Trim()
         if ($installedHash -eq $currentHash) {
             return
         }
     }
 
-    Write-Host 'npm 依存関係をインストールしています...'
-    if (Test-Path -LiteralPath 'package-lock.json') {
-        npm ci
-        Assert-LastExitCode -CommandLabel 'npm ci'
+    Write-Host 'pnpm 依存関係をインストールしています...'
+    if (Test-Path -LiteralPath 'pnpm-lock.yaml') {
+        pnpm install --frozen-lockfile
+        Assert-LastExitCode -CommandLabel 'pnpm install --frozen-lockfile'
     }
     else {
-        npm install
-        Assert-LastExitCode -CommandLabel 'npm install'
+        pnpm install
+        Assert-LastExitCode -CommandLabel 'pnpm install'
     }
 
-    Set-Content -LiteralPath $script:NpmInstallStampPath -Value $currentHash -NoNewline
+    Set-Content -LiteralPath $script:PnpmInstallStampPath -Value $currentHash -NoNewline
     Write-Host ''
 }
 
-# package.json の npm script を実行する
-function Invoke-NpmScript {
+# package.json の pnpm script を実行する
+function Invoke-PnpmScript {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
         [string]$Name
     )
 
-    Install-NpmDependenciesIfNeeded
-    npm run $Name
-    Assert-LastExitCode -CommandLabel "npm run $Name"
+    Install-PnpmDependenciesIfNeeded
+    pnpm run $Name
+    Assert-LastExitCode -CommandLabel "pnpm run $Name"
 }
 
 # 設定 / セレクター UI バンドルがソースからの再生成結果と一致することを検証する
@@ -154,7 +154,7 @@ function Assert-UiBundlesSynced {
     [CmdletBinding()]
     param()
 
-    Invoke-NpmScript -Name 'build:ui:check'
+    Invoke-PnpmScript -Name 'build:ui:check'
 }
 
 # ESLint・Prettier 整形チェック・TypeScript 型チェック・未使用 export の検出 (knip)・
@@ -164,22 +164,22 @@ function Invoke-TypeScriptLintCheck {
     param()
 
     Assert-UiBundlesSynced
-    Invoke-NpmScript -Name 'lint'
-    Invoke-NpmScript -Name 'format:check'
-    Invoke-NpmScript -Name 'typecheck'
-    Invoke-NpmScript -Name 'knip'
-    Invoke-NpmScript -Name 'test:ui:coverage'
+    Invoke-PnpmScript -Name 'lint'
+    Invoke-PnpmScript -Name 'format:check'
+    Invoke-PnpmScript -Name 'typecheck'
+    Invoke-PnpmScript -Name 'knip'
+    Invoke-PnpmScript -Name 'test:ui:coverage'
 }
 
-# npm 依存の既知の脆弱性を監査する (high 以上で失敗する)
+# pnpm 依存の既知の脆弱性を監査する (high 以上で失敗する)
 #
 # low / moderate は失敗にしない。現状の low は markdownlint-cli2 経由の katex (開発専用)。
-# `npm audit fix --force` は markdownlint-cli2 を旧版へ戻すため使わない
-function Invoke-NpmAudit {
+# `pnpm audit --fix` は markdownlint-cli2 を旧版へ戻すため使わない
+function Invoke-PnpmAudit {
     [CmdletBinding()]
     param()
 
-    Invoke-NpmScript -Name 'audit:deps'
+    Invoke-PnpmScript -Name 'audit:deps'
 }
 
 # markdownlint で Markdown の書式 (表の書き方など) を検証する
@@ -187,7 +187,7 @@ function Invoke-MarkdownLintCheck {
     [CmdletBinding()]
     param()
 
-    Invoke-NpmScript -Name 'lint:md'
+    Invoke-PnpmScript -Name 'lint:md'
 }
 
 # markdownlint で Markdown の自動修正できる違反を直す
@@ -195,7 +195,7 @@ function Invoke-MarkdownLintFix {
     [CmdletBinding()]
     param()
 
-    Invoke-NpmScript -Name 'lint:md:fix'
+    Invoke-PnpmScript -Name 'lint:md:fix'
 }
 
 # Prettier で TypeScript などを整形する
@@ -203,5 +203,5 @@ function Invoke-TypeScriptFormat {
     [CmdletBinding()]
     param()
 
-    Invoke-NpmScript -Name 'format'
+    Invoke-PnpmScript -Name 'format'
 }

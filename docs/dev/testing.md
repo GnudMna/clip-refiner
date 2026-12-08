@@ -27,9 +27,9 @@ cargo test -p clip-refiner-core --no-default-features --all-targets --features t
 cargo doc -p clip-refiner-core --no-deps --open
 ```
 
-UI の TypeScript (`crates/clip-refiner/src/ui/`) を変更したら `npm run build:ui` でバンドルを再生成し、`*.bundle.js` も同じコミットに含める。再生成を忘れると `cargo test` の `ui_bundle` (`tests/flow/ui_bundle.rs`) が失敗する ([TypeScript リンター](#typescript-リンター-eslint--prettier))。
+UI の TypeScript (`crates/clip-refiner/src/ui/`) を変更したら `pnpm run build:ui` でバンドルを再生成し、`*.bundle.js` も同じコミットに含める。再生成を忘れると `cargo test` の `ui_bundle` (`tests/flow/ui_bundle.rs`) が失敗する ([TypeScript リンター](#typescript-リンター-eslint--prettier))。
 
-UI ロジックテストと Rust ↔ JS の型テスト (`webview_contract_tests`) は Node.js 未インストール時 (型テストは `npm ci` 未実行で TypeScript が無いときも) にスキップする (`note:` を出力)。`check.ps1` は Node.js を検証し `CLIP_REFINER_REQUIRE_NODE=1` で必須化する。意図的にスキップする場合は `CLIP_REFINER_SKIP_NODE_TESTS=1` を設定する。
+UI ロジックテストと Rust ↔ JS の型テスト (`webview_contract_tests`) は Node.js 未インストール時 (型テストは `pnpm install --frozen-lockfile` 未実行で TypeScript が無いときも) にスキップする (`note:` を出力)。`check.ps1` は Node.js を検証し `CLIP_REFINER_REQUIRE_NODE=1` で必須化する。意図的にスキップする場合は `CLIP_REFINER_SKIP_NODE_TESTS=1` を設定する。
 
 ## テストの構成
 
@@ -101,9 +101,9 @@ core クレートの公開加工 API は `crates/clip-refiner-core/tests/` で�
 | 層 | 手段 | カバー範囲 |
 | :--- | :--- | :--- |
 | UI 純粋ロジック | `settings_*_logic` / `regex_preview_logic` / `selector_logic` (Node.js) | パッチマージ、再描画判定、件数クランプ、閉じる IPC (`apply`→`close`)、Escape / ショートカット差分更新、正規表現プレビュー (タイムアウト表示含む)、パネル HTML / クリック委譲、セレクター検索・選択・行組み立て |
-| Rust ↔ JS の型 | `tray/settings/webview_contract_tests.rs` ユニット (Node.js と `npm ci` 済みの TypeScript) | Rust の実際の型から作った JSON (設定スナップショット・差分更新・適用結果・正規表現プレビュー・セレクターの `focusInput` / `refreshModes` / `refreshItems` スクリプト) を `window.*` の引数として `src/ui/ipc.ts` で型検査 (`tsc`)。設定ウィンドウの IPC メッセージ全種類が Rust で解釈でき、かつ TypeScript の型を満たすこと。Rust の enum バリアントと TypeScript の union の網羅 |
+| Rust ↔ JS の型 | `tray/settings/webview_contract_tests.rs` ユニット (Node.js と `pnpm install --frozen-lockfile` 済みの TypeScript) | Rust の実際の型から作った JSON (設定スナップショット・差分更新・適用結果・正規表現プレビュー・セレクターの `focusInput` / `refreshModes` / `refreshItems` スクリプト) を `window.*` の引数として `src/ui/ipc.ts` で型検査 (`tsc`)。設定ウィンドウの IPC メッセージ全種類が Rust で解釈でき、かつ TypeScript の型を満たすこと。Rust の enum バリアントと TypeScript の union の網羅 |
 | Rust IPC / 組み立て | `flow/settings.rs` / `settings/window/` / `settings/ipc/` / `settings/geometry.rs` / `settings/apply/patch/selector_webview.rs` / `selector/{window,lazy,quick,clip,retention}.rs` / `app_control` / `favorites` / `paths` ユニット | `apply` パッチ適用と `config.toml` 往復、HTML/JS インライン展開、シェル DOM・タブ定義、`closeWindow` 公開、ウィンドウ幾何 JSON 往復、セレクターアセット埋め込み・保持方針 (`Keep` / `DisposeOnHide` / `DisposeAfterIdle`)、トレイ「設定」メニュー、お気に入り並び→`modes_to_json_list`、`open_config_file` 起動パスキャプチャ |
-| Playwright E2E | `e2e/specs/*.spec.ts` (`npm run test:e2e`) | 実 WebView2 での描画・キー操作・`config.toml` への保存。ファイルごとの範囲は [WebView E2E](#webview-e2e-playwright) |
+| Playwright E2E | `e2e/specs/*.spec.ts` (`pnpm run test:e2e`) | 実 WebView2 での描画・キー操作・`config.toml` への保存。ファイルごとの範囲は [WebView E2E](#webview-e2e-playwright) |
 | OCR / ホットキー (Rust) | `platform/ocr_overlay/*` / `tray/ocr/capture.rs` / `tray/hotkey/tests.rs` / `flow/ocr.rs` | オーバーレイ生成・表示、マウスメッセージ注入による範囲確定/Escape キャンセル、選択プレビュー画素 (透明穴+枠色)、`OcrJobGate` 世代破棄、ホットキーによる OCR/セレクター相互排他、OCR 結果のクリップボード書き込み |
 
 OCR オーバーレイは WebView ではない (Win32 レイヤードウィンドウ)。ライフサイクル・ドラッグ確定・枠描画は上記 Rust テストで回帰検知する。キャプチャ後の OCR は `tray/ocr/capture.rs` の `OcrJobGate` で同時 1 本に直列化し、新しい範囲選択で旧世代の結果適用を破棄する。
@@ -176,7 +176,7 @@ assert_eq!(harness.clipboard_text(), "  hello  ");
 
 ```powershell
 cargo build --all-targets --features test-helpers
-npm run test:e2e
+pnpm run test:e2e
 ```
 
 スキップ: `CLIP_REFINER_SKIP_E2E=1`。`check.ps1` は対話 GUI セッションが無い (`[Environment]::UserInteractive` が偽) 場合も自動でスキップする。`CLIP_REFINER_REQUIRE_E2E=1` で自動スキップを無効にできる (`release.ps1` が設定)
@@ -286,20 +286,20 @@ $env:CLIP_REFINER_SKIP_E2E = '1'; ./scripts/windows/check.ps1
 $env:CLIP_REFINER_COVERAGE = '1'; ./scripts/windows/check.ps1
 ```
 
-`check.ps1` は Node.js の確認と `npm ci` (依存が変わったときだけ) を先に済ませ、続けて cargo 系 (rust レーン) と npm 系 (npm レーン) を並列に実行する。レーン内は上から順に実行して最初の失敗で止まる。片方のレーンが失敗しても、もう一方は最後まで実行し、両方の終了後に失敗したレーンを報告する。出力は行頭に `[rust]` / `[npm]` を付けて混在表示する。cargo 同士は `target` のロックを取り合うため 1 つのレーンにまとめている。並列実行の共通処理は `scripts/common/parallel.ps1`。
+`check.ps1` は Node.js の確認と `pnpm install --frozen-lockfile` (依存が変わったときだけ) を先に済ませ、続けて cargo 系 (rust レーン) と pnpm 系 (pnpm レーン) を並列に実行する。レーン内は上から順に実行して最初の失敗で止まる。片方のレーンが失敗しても、もう一方は最後まで実行し、両方の終了後に失敗したレーンを報告する。出力は行頭に `[rust]` / `[pnpm]` を付けて混在表示する。cargo 同士は `target` のロックを取り合うため 1 つのレーンにまとめている。並列実行の共通処理は `scripts/common/parallel.ps1`。
 
 | 順 | レーン | 内容 | 相当するコマンド |
 | :--- | :--- | :--- | :--- |
-| 1 | 先行 | Node.js の確認 (`CLIP_REFINER_REQUIRE_NODE=1` を設定) と依存のインストール | `npm ci` |
+| 1 | 先行 | Node.js の確認 (`CLIP_REFINER_REQUIRE_NODE=1` を設定) と依存のインストール | `pnpm install --frozen-lockfile` |
 | 2 | rust | Rust の整形検証 | `cargo fmt --check` |
 | 3 | rust | Clippy (アプリ全体 + core の feature なし) | `cargo clippy ... -- -D warnings` |
 | 4 | rust | rustdoc (壊れた intra-doc リンクなどの警告をエラー扱い。core の feature なしを含む) | `RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --features test-helpers` ほか |
 | 5 | rust | サプライチェーン監査 | `cargo deny check` |
 | 6 | rust | テスト (doctest 含む。`-Coverage` 時は `cargo llvm-cov`。`cargo-nextest` があれば doctest 以外をそれで実行) | `cargo test --all-targets --features test-helpers` ほか |
-| 7 | npm | npm 依存の脆弱性監査 (high 以上で失敗。low / moderate は許容) | `npm run audit:deps` |
-| 8 | npm | UI バンドルの最新性・ESLint・Prettier・TypeScript 型チェック・未使用 export・UI のカバレッジの下限 | `npm run build:ui:check` / `npm run lint` / `npm run format:check` / `npm run typecheck` / `npm run knip` / `npm run test:ui:coverage` |
-| 9 | npm | markdownlint | `npm run lint:md` |
-| 10 | 後続 | WebView E2E (`-SkipE2E` / `CLIP_REFINER_SKIP_E2E=1` / GUI セッションなしでスキップ) | `cargo build --all-targets --features test-helpers` → `npm run test:e2e` |
+| 7 | pnpm | npm パッケージ依存の脆弱性監査 (high 以上で失敗。low / moderate は許容) | `pnpm run audit:deps` |
+| 8 | pnpm | UI バンドルの最新性・ESLint・Prettier・TypeScript 型チェック・未使用 export・UI のカバレッジの下限 | `pnpm run build:ui:check` / `pnpm run lint` / `pnpm run format:check` / `pnpm run typecheck` / `pnpm run knip` / `pnpm run test:ui:coverage` |
+| 9 | pnpm | markdownlint | `pnpm run lint:md` |
+| 10 | 後続 | WebView E2E (`-SkipE2E` / `CLIP_REFINER_SKIP_E2E=1` / GUI セッションなしでスキップ) | `cargo build --all-targets --features test-helpers` → `pnpm run test:e2e` |
 
 E2E 用のビルドは対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする (`-p clip-refiner` だけでは dev-dependencies の feature が統合されず、毎回再コンパイルになる)。テスト・E2E 用ビルド・カバレッジの cargo は、リンカーがライブラリを開けない一過性の失敗 (`LNK1104`。並列リンク中にウイルス対策ソフトのスキャンと競合して起きると推定) のときだけ 1 回再実行する。並列化と再実行の判定のため出力を行単位で中継するので、cargo の進捗バーと色は出ない。
 
@@ -312,15 +312,15 @@ cargo clippy -p clip-refiner-core --no-default-features --all-targets --features
 $env:RUSTDOCFLAGS = '-D warnings'; cargo doc --workspace --no-deps --features test-helpers
 $env:RUSTDOCFLAGS = '-D warnings'; cargo doc -p clip-refiner-core --no-default-features --no-deps
 cargo deny check
-npm ci
-npm run audit:deps
-npm run build:ui:check
-npm run lint
-npm run format:check
-npm run typecheck
-npm run knip
-npm run test:ui:coverage
-npm run lint:md
+pnpm install --frozen-lockfile
+pnpm run audit:deps
+pnpm run build:ui:check
+pnpm run lint
+pnpm run format:check
+pnpm run typecheck
+pnpm run knip
+pnpm run test:ui:coverage
+pnpm run lint:md
 cargo test --all-targets --features test-helpers
 cargo test -p clip-refiner-core --no-default-features --all-targets --features test-helpers
 cargo test --doc --features test-helpers
@@ -338,7 +338,7 @@ cargo llvm-cov --all-targets --features test-helpers --ignore-filename-regex '(^
 
 | フック | 実行内容 | 所要時間の目安 |
 | :--- | :--- | :--- |
-| `pre-commit` | `cargo fmt --check` + `npm run format:check` (`check-pre-commit.ps1`) | 数秒 |
+| `pre-commit` | `cargo fmt --check` + `pnpm run format:check` (`check-pre-commit.ps1`) | 数秒 |
 | `pre-push` | `check.ps1 -SkipE2E` ([品質チェック](#品質チェック) の 10 以外) | 数分 |
 
 無効化:
@@ -400,7 +400,7 @@ cargo install cargo-llvm-cov --locked
 
 ### TypeScript リンター (ESLint / Prettier)
 
-UI (`crates/clip-refiner/src/ui/`)・UI ロジックテスト (`crates/clip-refiner/tests/ui/`)・scripts (`scripts/`)・E2E (`e2e/`) の TypeScript は ESLint と Prettier で検証し、`tsc` で型チェックし、未使用の `export` と循環 import は knip で検出する。`check.ps1` / `format.ps1` は `scripts/common/npm.ps1` 経由で実行する。
+UI (`crates/clip-refiner/src/ui/`)・UI ロジックテスト (`crates/clip-refiner/tests/ui/`)・scripts (`scripts/`)・E2E (`e2e/`) の TypeScript は ESLint と Prettier で検証し、`tsc` で型チェックし、未使用の `export` と循環 import は knip で検出する。`check.ps1` / `format.ps1` は `scripts/common/pnpm.ps1` 経由で実行する。
 
 | ツール | 役割 |
 | :--- | :--- |
@@ -413,36 +413,36 @@ UI (`crates/clip-refiner/src/ui/`)・UI ロジックテスト (`crates/clip-refi
 初回または `package.json` 更新後:
 
 ```powershell
-npm ci
+pnpm install --frozen-lockfile
 ```
 
 個別実行:
 
 ```powershell
-npm run build:ui           # 設定 / セレクター UI バンドル再生成
-npm run build:ui:check     # 設定 / セレクター UI バンドルが最新か検証 (書き込みなし)
-npm run lint               # ESLint
-npm run lint:fix           # ESLint (自動修正)
-npm run format:check       # Prettier 整形チェック
-npm run format             # Prettier 整形適用
-npm run typecheck          # TypeScript 型チェック (UI・UI ロジックテスト・scripts・E2E。`tsc -b` で差分のみ再検査)
-npm run knip               # 未使用の export・循環 import の検出
-npm run audit:deps         # npm 依存の脆弱性監査 (npm audit --audit-level=high)
-npm run test:ui            # UI ロジックテストだけを Node で実行 (node:test)
-npm run test:ui:coverage   # 同上 + UI のカバレッジ計測とファイルごとの下限の強制
+pnpm run build:ui           # 設定 / セレクター UI バンドル再生成
+pnpm run build:ui:check     # 設定 / セレクター UI バンドルが最新か検証 (書き込みなし)
+pnpm run lint               # ESLint
+pnpm run lint:fix           # ESLint (自動修正)
+pnpm run format:check       # Prettier 整形チェック
+pnpm run format             # Prettier 整形適用
+pnpm run typecheck          # TypeScript 型チェック (UI・UI ロジックテスト・scripts・E2E。`tsc -b` で差分のみ再検査)
+pnpm run knip               # 未使用の export・循環 import の検出
+pnpm run audit:deps         # npm 依存の脆弱性監査 (pnpm audit --audit-level high)
+pnpm run test:ui            # UI ロジックテストだけを Node で実行 (node:test)
+pnpm run test:ui:coverage   # 同上 + UI のカバレッジ計測とファイルごとの下限の強制
 ```
 
 設定ファイル: [`package.json`](../../package.json), [`eslint.config.ts`](../../eslint.config.ts), [`.prettierrc.json`](../../.prettierrc.json), [`tsconfig.base.json`](../../tsconfig.base.json)
 
-`npm run test:ui:coverage` (`scripts/common/check-ui-coverage.ts`) は、`src/ui/` の `.ts` ごとにカバレッジの下限 (行 90% / 分岐 80% / 関数 90%) を強制する。全体の平均では判定しないため、一部のファイルだけ低い状態も失敗になる。次の場合も失敗する。
+`pnpm run test:ui:coverage` (`scripts/common/check-ui-coverage.ts`) は、`src/ui/` の `.ts` ごとにカバレッジの下限 (行 90% / 分岐 80% / 関数 90%) を強制する。全体の平均では判定しないため、一部のファイルだけ低い状態も失敗になる。次の場合も失敗する。
 
 - どのテストからも import されない `.ts` がある。DOM や WebView の IPC を扱い E2E で検証するファイルと型宣言だけのファイルは、スクリプトの `unmeasuredFiles` に挙げて除外する。DOM に依存しないロジックは除外せず、`tests/ui/` にテストを書く
 - `unmeasuredFiles` に挙げたファイルが存在しない、またはテストから import されている (一覧から外す)
 
-設定画面とセレクターの UI は ESM (`import`/`export`) に分割し、`npm run build:ui` (`scripts/common/build-ui.ts` / esbuild) で IIFE バンドル (`settings.bundle.js` / `quick_selector.bundle.js` / `clip_selector.bundle.js`) にまとめる。Rust は生成物を `include_str!` で埋め込むため、バンドルはリポジトリにコミットし、`cargo build` 単体では Node.js を要求しない。ソースだけ更新してバンドルを忘れる事故は 2 段で防ぐ。
+設定画面とセレクターの UI は ESM (`import`/`export`) に分割し、`pnpm run build:ui` (`scripts/common/build-ui.ts` / esbuild) で IIFE バンドル (`settings.bundle.js` / `quick_selector.bundle.js` / `clip_selector.bundle.js`) にまとめる。Rust は生成物を `include_str!` で埋め込むため、バンドルはリポジトリにコミットし、`cargo build` 単体では Node.js を要求しない。ソースだけ更新してバンドルを忘れる事故は 2 段で防ぐ。
 
 1. バンドル先頭に入力ファイル一覧 (`build-ui.ts` 自身を含む) と SHA-256 を刻み、`cargo test` の `flow/ui_bundle.rs` が Node.js なしで再計算して照合する
-2. `check.ps1` の `npm run build:ui:check` が作業ツリーを書き換えずに再生成し、コミット済みバンドルとバイト比較する (手編集や esbuild の版差も検出する)
+2. `check.ps1` の `pnpm run build:ui:check` が作業ツリーを書き換えずに再生成し、コミット済みバンドルとバイト比較する (手編集や esbuild の版差も検出する)
 
 UI のファイル構成と `innerHTML` の扱いは [アーキテクチャ](architecture.md#webview-ui-srcui) を参照。
 
@@ -456,15 +456,15 @@ UI のファイル構成と `innerHTML` の扱いは [アーキテクチャ](arc
 - 意図して規約から外れる箇所 (前後の空白を見せるコードなど) は、`<!-- markdownlint-disable MD038 -->` / `<!-- markdownlint-enable MD038 -->` で範囲を囲み、直前のコメントに理由を書く
 
 ```powershell
-npm run lint:md            # markdownlint
-npm run lint:md:fix        # markdownlint (自動修正。format.ps1 も実行する)
+pnpm run lint:md            # markdownlint
+pnpm run lint:md:fix        # markdownlint (自動修正。format.ps1 も実行する)
 ```
 
 自動修正は表の空白などを機械的に直す。コード内の空白のように意味のある違反も書き換えることがあるため、修正後は差分を確認する。
 
-### npm 依存の脆弱性監査 (`npm audit`)
+### 依存パッケージの脆弱性監査 (`pnpm audit`)
 
-`check.ps1` は `npm run audit:deps` (`npm audit --audit-level=high`) を含み、high 以上の脆弱性があると失敗する。npm 依存は開発・ビルド用で本番バイナリには同梱しないため、low / moderate は失敗にしない (現状の low は `markdownlint-cli2` 経由の `katex`)。`npm audit fix --force` は `markdownlint-cli2` を旧版へ戻すため使わず、上流の更新を待つか `package.json` の版を見直す。
+`check.ps1` は `pnpm run audit:deps` (`pnpm audit --audit-level high`) を含み、high 以上の脆弱性があると失敗する。npm パッケージは開発・ビルド用で本番バイナリには同梱しないため、low / moderate は失敗にしない (現状の low は `markdownlint-cli2` 経由の `katex`)。`pnpm audit --fix` は `markdownlint-cli2` を旧版へ戻すため使わず、上流の更新を待つか `package.json` の版を見直す。
 
 ### サプライチェーン監査 (`cargo-deny`)
 

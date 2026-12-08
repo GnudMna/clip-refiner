@@ -69,7 +69,7 @@ clip-refiner/
 ├── keys/
 │   └── update-signing/  # 更新署名の minisign 公開鍵 (`*.pub`。`clip-refiner-updater` の build.rs が埋め込む)
 ├── scripts/
-│   ├── common/          # 実装ヘルパー (cargo / npm / build-ui.ts / wix / MSI 検証など)
+│   ├── common/          # 実装ヘルパー (cargo / pnpm / build-ui.ts / wix / MSI 検証など)
 │   ├── git/hooks/       # Git フック (pre-commit / pre-push)
 │   ├── types/           # 型定義を同梱しない npm パッケージの宣言
 │   ├── templates/       # THIRD_PARTY_NOTICES のテンプレートと、末尾に追記する同梱ドキュメント素材の表示
@@ -107,12 +107,12 @@ OS 連携と IPC の置き場所は次のとおり。
 | `selector/quick_selector.ts` / `selector/clip_selector.ts` / `settings/main.ts` | esbuild のエントリ。初期化・DOM 操作・IPC 受信・キーボードイベント |
 | `*_logic.ts`・`selector/selector_common.ts`・`shared/html_escape.ts` など DOM 非依存のモジュール | 一覧組み立て・検索正規化・パッチ組み立て・再描画判定などの純粋ロジック (ESM)。Node.js 上の統合テスト (`tests/flow/*_logic.rs`) からも `import` で読み込んで検証する。`window` / `document` などの値としての参照は ESLint (`no-restricted-globals`) で禁止している |
 | その他の `*.ts` | DOM を扱う描画・入力イベント・IPC 送信 |
-| `*.bundle.js` | esbuild 生成 IIFE (編集禁止。`npm run build:ui` で再生成) |
+| `*.bundle.js` | esbuild 生成 IIFE (編集禁止。`pnpm run build:ui` で再生成) |
 | `*.html` / `*.css` | シェル HTML とスタイル |
 
-設定ウィンドウの共有ミュータブル状態は `settings/ctx.ts` に置き、描画関数の相互参照もここに集約して循環 import を避ける (`npm run knip` が循環を検出する。制限値は `settings/limits.ts`、正規表現の検証は `settings/regex/regex_validation.ts` に分けて依存を一方向に保つ)。`settings/css/*.css` は `tray/settings/window/assets.rs` が `base` → `layout` → `fields` → `regex` → `controls` → `lists` の順に連結して埋め込む (カスケード順のため並びを変えない)。
+設定ウィンドウの共有ミュータブル状態は `settings/ctx.ts` に置き、描画関数の相互参照もここに集約して循環 import を避ける (`pnpm run knip` が循環を検出する。制限値は `settings/limits.ts`、正規表現の検証は `settings/regex/regex_validation.ts` に分けて依存を一方向に保つ)。`settings/css/*.css` は `tray/settings/window/assets.rs` が `base` → `layout` → `fields` → `regex` → `controls` → `lists` の順に連結して埋め込む (カスケード順のため並びを変えない)。
 
-型は TypeScript の型注釈で書き、`npm run typecheck` (`tsc`。`src/ui/tsconfig.json`) が検証する。Rust と受け渡す JSON (設定スナップショット・パッチ・IPC メッセージ・`window` に公開する関数) の型は `ipc.ts` に宣言する (型チェック専用でバンドルには含めない)。Rust の serde 型と JSON の形がずれないよう、Rust 側 (`tray/settings/snapshot.rs`・`model.rs`・`ipc/message.rs` など) を変えたら `ipc.ts` も合わせる。ずれは `tray/settings/webview_contract_tests.rs` が `cargo test` で検出する。シェル HTML に必ずある要素は `shared/dom.ts` の `requiredById` で取得し、設定ウィンドウの描画・イベントは `settings/ctx.ts` の `loadedState` で読み込み済みのスナップショットを参照する (どちらも見つからなければ例外にする)。
+型は TypeScript の型注釈で書き、`pnpm run typecheck` (`tsc`。`src/ui/tsconfig.json`) が検証する。Rust と受け渡す JSON (設定スナップショット・パッチ・IPC メッセージ・`window` に公開する関数) の型は `ipc.ts` に宣言する (型チェック専用でバンドルには含めない)。Rust の serde 型と JSON の形がずれないよう、Rust 側 (`tray/settings/snapshot.rs`・`model.rs`・`ipc/message.rs` など) を変えたら `ipc.ts` も合わせる。ずれは `tray/settings/webview_contract_tests.rs` が `cargo test` で検出する。シェル HTML に必ずある要素は `shared/dom.ts` の `requiredById` で取得し、設定ウィンドウの描画・イベントは `settings/ctx.ts` の `loadedState` で読み込み済みのスナップショットを参照する (どちらも見つからなければ例外にする)。
 
 `innerHTML` へ代入してよいのは `escapeHtml` / `highlightText` と、信頼済み HTML を組み立てる関数の戻り値だけとする。許可する関数は `eslint.config.ts` の `no-unsanitized` 設定に列挙し、それ以外の代入は ESLint が拒否する。
 
@@ -211,7 +211,7 @@ Rust 側 (`tray/selector/`) は CSS とバンドル JS をインライン展開�
 
 ### スクリプト構成
 
-`scripts/windows/` は開発者が直接実行するエントリポイント。実処理は `scripts/common/` のヘルパーに集約する (PowerShell はドットソース、Node は `npm run` から呼ぶ)。`scripts/common/` には cargo / npm / cargo-fuzz / WiX のラッパー、UI バンドル (`build-ui.ts`)、UI のカバレッジの下限の検証 (`check-ui-coverage.ts`)、markdownlint のカスタムルール、ターゲット解決と MSI 検証、リリース補助 (バージョン更新・更新署名・`THIRD_PARTY_NOTICES` 生成・利用者向けドキュメントの mdBook ビルドと WiX 断片生成)、共通処理 (終了コード検証・ルートへの移動など) を置く。各ファイルの役割は先頭のコメントに書く。エントリポイントは本体を `Invoke-ScriptMain` (`wait-if-double-clicked.ps1`) で実行し、本体が変えたカレントディレクトリと環境変数を終了時に呼び出し前へ戻す。
+`scripts/windows/` は開発者が直接実行するエントリポイント。実処理は `scripts/common/` のヘルパーに集約する (PowerShell はドットソース、Node は `pnpm run` から呼ぶ)。`scripts/common/` には cargo / pnpm / cargo-fuzz / WiX のラッパー、UI バンドル (`build-ui.ts`)、UI のカバレッジの下限の検証 (`check-ui-coverage.ts`)、markdownlint のカスタムルール、ターゲット解決と MSI 検証、リリース補助 (バージョン更新・更新署名・`THIRD_PARTY_NOTICES` 生成・利用者向けドキュメントの mdBook ビルドと WiX 断片生成)、共通処理 (終了コード検証・ルートへの移動など) を置く。各ファイルの役割は先頭のコメントに書く。エントリポイントは本体を `Invoke-ScriptMain` (`wait-if-double-clicked.ps1`) で実行し、本体が変えたカレントディレクトリと環境変数を終了時に呼び出し前へ戻す。
 
 | `scripts/windows/` | 役割 |
 | :--- | :--- |
