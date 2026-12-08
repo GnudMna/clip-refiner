@@ -14,17 +14,17 @@ license = "MIT"
 clip-refiner-core = { path = "crates/clip-refiner-core" }
 clip-refiner-updater = { path = "crates/clip-refiner-updater" }
 
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 arboard = "3.7.0"
 base64 = "0.23.1"
-blake3 = "1.8.7"
+blake3 = "1.8.9"
 chacha20poly1305 = "0.11.0"
-clap = { version = "4.6.9", features = ["derive"] }
-clipboard-win = { version = "5.4.3", features = ["std"] }
+clap = { version = "4.6.10", features = ["derive"] }
+clipboard-win = { version = "5.5.0", features = ["std"] }
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 csv = "1.4.0"
-getrandom = "0.4.3"
-jiff = "1.0.3"
+getrandom = "0.4.4"
+jiff = "1.1.0"
 global-hotkey = "0.11.0"
 htmd = "0.7.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "jpeg", "png"] }
@@ -38,9 +38,9 @@ pulldown-cmark = "0.13.6"
 regex = "1.13.2"
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 serde_norway = "0.9.42"
-sha2 = "0.11.2"
+sha2 = "0.11.3"
 strum = { version = "0.28.0", features = ["derive"] }
 tao = "0.38.0"
 thiserror = "2.0.21"
@@ -50,7 +50,7 @@ tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tray-icon = "0.28.0"
-ureq = { version = "3.5.2", default-features = false, features = ["json", "native-tls"] }
+ureq = { version = "3.6.0", default-features = false, features = ["json", "native-tls"] }
 webview2-com = "0.39.1"
 windows = "0.62.2"
 winreg = "0.56.0"
