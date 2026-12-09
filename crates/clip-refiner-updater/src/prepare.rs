@@ -227,7 +227,13 @@ fn extract_portable_zip(zip_path: &Path, work_dir: &Path) -> Result<PathBuf, Upd
         UpdateError::ExtractDirCreate
     })?;
 
-    extract_zip_archive(zip_path, &extract_dir)?;
+    // 途中で失敗した場合に未完成の展開物を残さない
+    if let Err(err) = extract_zip_archive(zip_path, &extract_dir) {
+        if let Err(remove_err) = fs::remove_dir_all(&extract_dir) {
+            tracing::warn!("中断した展開ディレクトリの削除に失敗: {remove_err}");
+        }
+        return Err(err);
+    }
 
     Ok(find_portable_root(&extract_dir).unwrap_or(extract_dir))
 }
@@ -438,6 +444,43 @@ mod tests {
             extract_zip_archive(&zip_path, &dest),
             Err(UpdateError::ZipInvalid)
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 展開が途中で失敗した場合に、展開済みファイルを残さないこと
+    #[test]
+    fn extract_portable_zip_removes_partial_output_on_failure() {
+        let root = std::env::temp_dir().join(format!(
+            "clip-refiner-update-test-partial-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("temp dir");
+        let zip_path = root.join("partial.zip");
+
+        {
+            let file = File::create(&zip_path).expect("zip create");
+            let mut writer = ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            // 先に正常なエントリを展開させ、後続の不正エントリで失敗させる
+            writer
+                .start_file("safe.txt", options)
+                .expect("start safe file");
+            writer.write_all(b"safe").expect("write");
+            writer
+                .start_file("../evil.txt", options)
+                .expect("start slip file");
+            writer.write_all(b"evil").expect("write");
+            writer.finish().expect("finish zip");
+        }
+
+        assert_eq!(
+            extract_portable_zip(&zip_path, &root),
+            Err(UpdateError::ZipInvalid)
+        );
+        assert!(!root.join("extracted").exists());
 
         let _ = fs::remove_dir_all(&root);
     }
