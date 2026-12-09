@@ -13,7 +13,7 @@ use crate::refiner::{OwnedClipboard, RefineContext, TextClipboard};
 // ======================================================================
 // 定数
 // ======================================================================
-/// 読み取り失敗後に再試行する間隔
+/// 読み取り失敗後の最初の再試行間隔 (失敗のたびに 2 倍にする)
 const READ_RETRY_INTERVAL: Duration = Duration::from_millis(150);
 /// 同じ変更トークンに対する読み取り失敗後の最大再試行回数
 const READ_RETRY_MAX: u32 = 5;
@@ -219,7 +219,7 @@ impl MonitorLoopState {
         snap: &super::super::state::MonitorSnapshot,
     ) {
         if let Some(token) = clipboard_seq::token() {
-            if token != self.last_token {
+            if token != self.last_token && !self.is_waiting_retry(token) {
                 let result = clipboard_monitor::observe_continuous_record(clipboard, state);
                 Self::apply_token_after_observe(self, state, token, result);
             }
@@ -242,7 +242,7 @@ impl MonitorLoopState {
         let Some(token) = clipboard_seq::token() else {
             return;
         };
-        if token == self.last_token {
+        if token == self.last_token || self.is_waiting_retry(token) {
             return;
         }
 
@@ -300,18 +300,30 @@ impl MonitorLoopState {
     /// 読み取り失敗後の再試行を予約する
     ///
     /// 変更トークンは進めないため、次のティックで同じ変更を再び読む
-    /// 別のトークンの失敗は再試行回数を数え直し、上限に達したら予約しない
+    /// 別のトークンの失敗は再試行回数を数え直す。上限に達したらそのトークンを諦めて
+    /// `last_token` を進め、別プロセスがクリップボードを開き続けていても読み直しを繰り返さない
     fn schedule_read_retry(&mut self, token: u64) {
         if self.retry_token != Some(token) {
             self.retry_token = Some(token);
             self.retries_left = READ_RETRY_MAX;
         }
         if self.retries_left == 0 {
-            self.retry_due = None;
+            crate::log_warn!("クリップボードの読み取りに失敗し続けたため、この変更を諦めます");
+            self.clear_read_retry();
+            self.last_token = token;
             return;
         }
+        // 一時的な占有を救うため、再試行のたびに間隔を延ばす (150ms → 2.4s)
+        let attempt = READ_RETRY_MAX - self.retries_left;
         self.retries_left -= 1;
-        self.retry_due = Some(Instant::now() + READ_RETRY_INTERVAL);
+        self.retry_due = Some(Instant::now() + READ_RETRY_INTERVAL * 2u32.pow(attempt));
+    }
+
+    /// 同じ変更トークンの再試行待ちの間かどうかを返す
+    ///
+    /// 待機中は本文を読み直さない。別のトークンへ変わったときは待たない
+    fn is_waiting_retry(&self, token: u64) -> bool {
+        self.retry_token == Some(token) && self.retry_due.is_some_and(|due| Instant::now() < due)
     }
 
     /// 読み取り失敗の再試行状態を破棄する
@@ -509,7 +521,7 @@ mod tests {
 
     /// 読み取り失敗後は上限まで再試行を予約し、成功で破棄すること
     ///
-    /// トークンは進めず、上限到達後は次の変更まで予約しない
+    /// 上限までトークンは進めず、上限到達後はそのトークンを諦めて進めること
     #[test]
     fn read_failed_schedules_bounded_retries() {
         let (state, mut monitor) = state_with_last_written();
@@ -523,7 +535,9 @@ mod tests {
                 Some(5),
             );
             assert!(monitor.retry_due.is_some());
+            assert_eq!(monitor.last_token, 0);
         }
+        // 上限到達で諦め、トークンを進めて再試行状態を破棄する
         MonitorLoopState::apply_token_with_current(
             &mut monitor,
             &state,
@@ -531,8 +545,9 @@ mod tests {
             ClipboardObserveResult::ReadFailed,
             Some(5),
         );
-        assert_eq!(monitor.last_token, 0);
+        assert_eq!(monitor.last_token, 5);
         assert!(monitor.retry_due.is_none());
+        assert!(monitor.retry_token.is_none());
 
         // 別のトークンでは再び再試行する
         MonitorLoopState::apply_token_with_current(
@@ -553,6 +568,30 @@ mod tests {
         );
         assert!(monitor.retry_due.is_none());
         assert_eq!(monitor.last_token, 6);
+    }
+
+    /// 再試行の間隔を失敗のたびに延ばし、待機中は同じトークンを読まないこと
+    ///
+    /// 別のトークンへ変わったときは待たない
+    #[test]
+    fn read_retry_backs_off_and_waits_for_same_token() {
+        let mut monitor = MonitorLoopState::new();
+
+        let mut previous = Duration::ZERO;
+        for _ in 0..READ_RETRY_MAX {
+            monitor.schedule_read_retry(5);
+            let wait = monitor
+                .retry_due
+                .map_or_default(|due| due.saturating_duration_since(Instant::now()));
+            // 直前の間隔より長い (経過分の誤差を見込んで半分を下限にする)
+            assert!(wait > previous / 2);
+            previous = wait;
+        }
+        assert!(previous > READ_RETRY_INTERVAL * 8);
+
+        // 同じトークンは待機中、別のトークンは待たない
+        assert!(monitor.is_waiting_retry(5));
+        assert!(!monitor.is_waiting_retry(6));
     }
 
     /// 観測のみの場合は `last_written` を変更しないこと
