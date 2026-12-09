@@ -89,19 +89,41 @@ function Assert-NodeInstalled {
     Assert-LastExitCode -CommandLabel 'node --version'
 }
 
-# 最後にインストールした時点の pnpm-lock.yaml (なければ package.json) のハッシュを記録するファイル
+# 最後にインストールした時点の依存定義のハッシュを記録するファイル
 $script:PnpmInstallStampPath = Join-Path 'node_modules' '.clip-refiner-install-hash'
 
-# 依存定義ファイル (pnpm-lock.yaml、なければ package.json) の SHA-256 を返す
+# インストール結果に影響する入力の SHA-256 を返す
+#
+# 入力は、pnpm-lock.yaml (なければ package.json)・pnpm-workspace.yaml (allowBuilds など)・
+# Node.js のメジャー版 (ネイティブ依存のビルド結果が変わる)
 function Get-PnpmDependencyHash {
     [CmdletBinding()]
     param()
 
     $source = if (Test-Path -LiteralPath 'pnpm-lock.yaml') { 'pnpm-lock.yaml' } else { 'package.json' }
-    return (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+    $parts = @((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash)
+
+    if (Test-Path -LiteralPath 'pnpm-workspace.yaml') {
+        $parts += (Get-FileHash -LiteralPath 'pnpm-workspace.yaml' -Algorithm SHA256).Hash
+    }
+
+    Initialize-NodeJsPath
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        throw @(
+            'エラー: node が見つかりません',
+            'Node.js と pnpm をインストールしてください: https://pnpm.io/installation'
+        ) -join [Environment]::NewLine
+    }
+
+    $nodeVersion = (node --version)
+    Assert-LastExitCode -CommandLabel 'node --version'
+    $parts += 'node-major:' + ($nodeVersion.TrimStart('v').Split('.')[0])
+
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($parts -join '|')
+    return [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData($bytes)).Replace('-', '')
 }
 
-# node_modules がない、または前回のインストール後に pnpm-lock.yaml が変わっていれば
+# node_modules がない、または前回のインストール後に依存定義 (Get-PnpmDependencyHash の入力) が変わっていれば
 # pnpm install --frozen-lockfile で依存関係をインストールする
 function Install-PnpmDependenciesIfNeeded {
     [CmdletBinding()]
