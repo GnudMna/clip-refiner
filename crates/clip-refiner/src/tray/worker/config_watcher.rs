@@ -9,16 +9,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use thiserror::Error;
-use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_CREATION, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
     FILE_NOTIFY_CHANGE_SIZE, FindCloseChangeNotification, FindFirstChangeNotificationW,
     FindNextChangeNotification,
 };
-use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::Win32::System::Threading::{
+    CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+};
 use windows::core::PCWSTR;
 
 use super::command::ClipboardCommand;
@@ -26,14 +27,10 @@ use super::command::ClipboardCommand;
 // ======================================================================
 // 定数
 // ======================================================================
-/// 停止フラグ確認のための待ち上限
-const WATCH_WAIT_MS: u32 = 500;
 /// 監視の再開を試みる最初の待ち時間
 const RETRY_INITIAL_MS: u64 = 500;
 /// 再開の待ち時間の上限
 const RETRY_MAX_MS: u64 = 30_000;
-/// 再開待ちの中で停止フラグを確認する間隔
-const RETRY_SLICE_MS: u64 = 100;
 /// 利用者へ通知するまでの連続失敗回数
 const RETRY_NOTIFY_AFTER: u32 = 5;
 
@@ -89,11 +86,63 @@ pub(crate) fn clear_config_changed_pending(pending: &AtomicBool) {
 }
 
 // ======================================================================
+// 停止イベント
+// ======================================================================
+/// 監視スレッドを待機中に起こすための手動リセットイベント
+struct StopEvent(HANDLE);
+
+// SAFETY: イベントハンドルはカーネルオブジェクトで、どのスレッドからも待機・シグナルできる
+unsafe impl Send for StopEvent {}
+// SAFETY: 同上。内部状態をユーザー空間で持たない
+unsafe impl Sync for StopEvent {}
+
+impl StopEvent {
+    /// 非シグナル状態の停止イベントを作る
+    ///
+    /// # Returns
+    /// * `windows::core::Result<Self>` - 成功時は停止イベント
+    fn new() -> windows::core::Result<Self> {
+        // SAFETY: 属性・名前とも未指定の無名イベントを作るだけで、ポインタ引数は無い
+        unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.map(Self)
+    }
+
+    /// 停止を通知し、待機中のスレッドを起こす
+    fn signal(&self) {
+        // SAFETY: `self.0` は自身が所有する生存中のイベントハンドル
+        if let Err(err) = unsafe { SetEvent(self.0) } {
+            crate::log_warn!("設定監視の停止通知に失敗: {err}");
+        }
+    }
+
+    /// 停止通知または時間切れまで待つ
+    ///
+    /// # Arguments
+    /// * `timeout_ms` - 待ち時間 (ミリ秒)
+    ///
+    /// # Returns
+    /// * `bool` - 待機中に停止が通知された場合は `true`
+    fn wait(&self, timeout_ms: u64) -> bool {
+        let timeout = u32::try_from(timeout_ms).unwrap_or(u32::MAX - 1);
+        // SAFETY: `self.0` は自身が所有する生存中のイベントハンドル
+        unsafe { WaitForSingleObject(self.0, timeout) == WAIT_OBJECT_0 }
+    }
+}
+
+impl Drop for StopEvent {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` は自身が所有するハンドルで、ここで 1 度だけ閉じる
+        if let Err(err) = unsafe { CloseHandle(self.0) } {
+            crate::log_warn!("設定監視の停止イベントの解放に失敗: {err}");
+        }
+    }
+}
+
+// ======================================================================
 // ウォッチャーハンドル
 // ======================================================================
 /// 設定ディレクトリ変更を専用スレッドで待ち、ワーカーへ起床通知する
 pub(super) struct ConfigFileWatcher {
-    stop: Arc<AtomicBool>,
+    stop: Arc<StopEvent>,
     join: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -133,7 +182,8 @@ impl ConfigFileWatcher {
     ) -> Result<Self, ConfigWatcherError> {
         fs::create_dir_all(&watch_dir).map_err(|err| ConfigWatcherError::Init(err.to_string()))?;
 
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop =
+            Arc::new(StopEvent::new().map_err(|err| ConfigWatcherError::Init(err.to_string()))?);
         let stop_flag = Arc::clone(&stop);
         let (ready_tx, ready_rx) = mpsc::channel();
         let join = thread::Builder::new()
@@ -156,7 +206,7 @@ impl ConfigFileWatcher {
     /// # Arguments
     /// * `self` - 自身
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
+        self.stop.signal();
         if let Ok(mut guard) = self.join.lock()
             && let Some(join) = guard.take()
         {
@@ -176,7 +226,7 @@ fn run_watch_loop(
     watch_dir: &Path,
     tx: &Sender<ClipboardCommand>,
     pending: &Arc<AtomicBool>,
-    stop: &AtomicBool,
+    stop: &StopEvent,
     ready_tx: &Sender<Result<(), ConfigWatcherError>>,
 ) {
     let wide = path_to_wide(watch_dir);
@@ -194,12 +244,14 @@ fn run_watch_loop(
     }
 
     loop {
-        if stop.load(Ordering::SeqCst) {
+        // 停止イベントと変更通知を同時に待つ。待機中は CPU を使わない
+        let handles = [stop.0, change];
+        // SAFETY: `handles` の両ハンドルは呼び出し中に閉じられない生存中のもの
+        let wait = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
+        if wait == WAIT_OBJECT_0 {
             break;
         }
-        // SAFETY: `change` はループ終了後まで閉じない生存中の変更通知ハンドル
-        let wait = unsafe { WaitForSingleObject(change, WATCH_WAIT_MS) };
-        let failed = if wait == WAIT_OBJECT_0 {
+        let failed = if wait.0 == WAIT_OBJECT_0.0 + 1 {
             let _ = try_notify_config_changed(pending, tx);
             // SAFETY: `change` は生存中の変更通知ハンドル
             match unsafe { FindNextChangeNotification(change) } {
@@ -209,11 +261,9 @@ fn run_watch_loop(
                     true
                 }
             }
-        } else if wait != WAIT_TIMEOUT {
+        } else {
             crate::log_warn!("設定ディレクトリ監視が予期しない待ち結果を返した");
             true
-        } else {
-            false
         };
 
         if failed {
@@ -259,12 +309,12 @@ fn open_change_notification(wide: &[u16]) -> windows::core::Result<HANDLE> {
 ///
 /// # Returns
 /// * `Option<HANDLE>` - 再取得できた場合はハンドル、停止要求で中断した場合は `None`
-fn reopen_change_notification(wide: &[u16], stop: &AtomicBool) -> Option<HANDLE> {
+fn reopen_change_notification(wide: &[u16], stop: &StopEvent) -> Option<HANDLE> {
     let mut delay_ms = RETRY_INITIAL_MS;
     let mut attempts = 0_u32;
     let mut notified = false;
 
-    while !sleep_unless_stopped(delay_ms, stop) {
+    while !stop.wait(delay_ms) {
         match open_change_notification(wide) {
             Ok(handle) => {
                 crate::log_warn!("設定ディレクトリ監視を再開した");
@@ -285,27 +335,6 @@ fn reopen_change_notification(wide: &[u16], stop: &AtomicBool) -> Option<HANDLE>
         }
     }
     None
-}
-
-/// 停止フラグを確認しながら待つ
-///
-/// # Arguments
-/// * `total_ms` - 待ち時間 (ミリ秒)
-/// * `stop` - 停止フラグ
-///
-/// # Returns
-/// * `bool` - 待機中に停止要求があった場合は `true`
-fn sleep_unless_stopped(total_ms: u64, stop: &AtomicBool) -> bool {
-    let mut waited = 0;
-    while waited < total_ms {
-        if stop.load(Ordering::SeqCst) {
-            return true;
-        }
-        let slice = RETRY_SLICE_MS.min(total_ms - waited);
-        thread::sleep(Duration::from_millis(slice));
-        waited += slice;
-    }
-    stop.load(Ordering::SeqCst)
 }
 
 fn close_change_notification(handle: HANDLE) {
@@ -410,22 +439,23 @@ mod tests {
         );
     }
 
-    /// 停止要求があれば再試行の待機を即座に打ち切ること
+    /// 停止通知済みなら待機を即座に打ち切ること
     #[test]
-    fn sleep_unless_stopped_returns_early_on_stop() {
-        let stop = AtomicBool::new(true);
+    fn stop_event_wait_returns_early_on_signal() {
+        let stop = StopEvent::new().expect("event");
+        stop.signal();
         let started = std::time::Instant::now();
 
-        assert!(sleep_unless_stopped(10_000, &stop));
+        assert!(stop.wait(10_000));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
-    /// 停止要求が無ければ待機を最後まで行い `false` を返すこと
+    /// 停止通知が無ければ時間切れまで待ち `false` を返すこと
     #[test]
-    fn sleep_unless_stopped_waits_without_stop() {
-        let stop = AtomicBool::new(false);
+    fn stop_event_wait_times_out_without_signal() {
+        let stop = StopEvent::new().expect("event");
 
-        assert!(!sleep_unless_stopped(150, &stop));
+        assert!(!stop.wait(150));
     }
 
     /// 設定ファイルの書き込みで `ConfigFileChanged` を受け取れるようにすること
