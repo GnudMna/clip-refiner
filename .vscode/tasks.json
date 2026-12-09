@@ -81,10 +81,19 @@
             "problemMatcher": []
         },
         {
+            "label": "build:e2e",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["build", "--locked", "--all-targets", "--features", "test-helpers"],
+            "group": "build",
+            "problemMatcher": ["$rustc"]
+        },
+        {
             "label": "test:e2e",
             "type": "shell",
             "command": "pnpm",
             "args": ["run", "test:e2e"],
+            "dependsOn": "build:e2e",
             "group": "test",
             "problemMatcher": []
         }

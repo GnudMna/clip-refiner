@@ -92,6 +92,7 @@
             "args": ["test", "-c", "e2e/playwright.config.ts", "${input:e2eFilter}"],
             "cwd": "${workspaceFolder}",
             "env": { "PWDEBUG": "console" },
+            "preLaunchTask": "build:e2e",
             "console": "integratedTerminal",
             "skipFiles": ["<node_internals>/**"]
         }
