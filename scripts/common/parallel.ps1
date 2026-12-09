@@ -45,6 +45,14 @@ function Invoke-ParallelLanes {
                 param($Root, $Code, $LaneArguments)
                 Set-StrictMode -Version Latest
                 $ErrorActionPreference = 'Stop'
+                # ジョブは別プロセスのため、外部コマンドの UTF-8 出力を読めるよう出力を揃える
+                # コンソールが無いホストでは設定できないため、失敗してもジョブは続行する
+                try {
+                    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+                } catch {
+                    $null = $_
+                }
+                $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
                 Set-Location -LiteralPath $Root
                 try {
                     & ([scriptblock]::Create($Code)) @LaneArguments *>&1 | ForEach-Object { "$_" }

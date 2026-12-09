@@ -15,11 +15,14 @@ if ($env:CLIP_REFINER_SKIP_HOOK -eq '1') {
     exit 0
 }
 
+. (Join-Path $PSScriptRoot '..\common\console-encoding.ps1')
+$originalEncoding = Set-Utf8ConsoleEncoding
 . (Join-Path $PSScriptRoot '..\common\cd-project-root.ps1')
 . (Join-Path $PSScriptRoot '..\common\cargo.ps1')
 . (Join-Path $PSScriptRoot '..\common\pnpm.ps1')
 
 Write-Host 'pre-commit: コード整形を検証中...'
+$exitCode = 0
 try {
     Invoke-CargoFmtCheck
     Invoke-PnpmScript -Name 'format:check'
@@ -28,5 +31,10 @@ try {
     Write-Host $_.Exception.Message
     Write-Host '  修正: cargo fmt / pnpm run format または ./scripts/windows/format.ps1'
     Write-Host '  スキップ: git commit --no-verify'
-    exit 1
+    $exitCode = 1
+} finally {
+    # 対話セッションから直接実行しても呼び出し元のエンコーディングを変えたままにしない
+    Restore-ConsoleEncoding -Previous $originalEncoding
 }
+
+exit $exitCode
