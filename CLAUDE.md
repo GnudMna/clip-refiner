@@ -60,4 +60,4 @@ $env:CLIP_REFINER_SKIP_E2E = '1'; ./scripts/windows/check.ps1
 ## 注意点
 
 - `unwrap` / `expect` は clippy で警告になる (テストは除く)
-- Git フック (`scripts/git/hooks/`: pre-commit は fmt、pre-push は E2E 抜きの `check.ps1 -SkipE2E`) は `./scripts/windows/install-hooks.ps1` で有効化できる。E2E は pre-push に含まれないため、`/check` の実行時とリリース前に必ず通す。スキップは `CLIP_REFINER_SKIP_HOOK=1` (pre-commit / pre-push)、`CLIP_REFINER_SKIP_E2E=1` (`check.ps1` の E2E のみ)
+- Git フック (`scripts/git/hooks/`: pre-commit は fmt と Prettier、pre-push は E2E 抜きの `check.ps1 -SkipE2E`) は `./scripts/windows/install-hooks.ps1` で有効化できる。E2E は pre-push に含まれないため、`/check` の実行時とリリース前に必ず通す。スキップは `CLIP_REFINER_SKIP_HOOK=1` (pre-commit / pre-push)、`CLIP_REFINER_SKIP_E2E=1` (`check.ps1` の E2E のみ)

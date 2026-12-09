@@ -7,7 +7,7 @@
           {
             "type": "command",
             "shell": "powershell",
-            "command": "$j = $input | ConvertFrom-Json; $ts = git status --porcelain -- crates/clip-refiner/src/ui/ | Where-Object { $_ -like '*.ts' }; if ($ts) { $out = pnpm run build:ui 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { if ($j.stop_hook_active) { @{ systemMessage = ('UI バンドルのビルドエラーが残っています:' + [Environment]::NewLine + $out) } | ConvertTo-Json -Compress; exit 0 }; [Console]::Error.WriteLine($out); exit 2 } }",
+            "command": "$raw = $input | Out-String; try { $active = [bool]($raw | ConvertFrom-Json -ErrorAction Stop).stop_hook_active } catch { $active = $raw -match '\"stop_hook_active\"\\s*:\\s*true' }; $ts = git status --porcelain -uall -- crates/clip-refiner/src/ui/ | Where-Object { $_ -like '*.ts' }; if ($ts) { $out = pnpm run build:ui 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { if ($active) { @{ systemMessage = ('UI バンドルのビルドエラーが残っています:' + [Environment]::NewLine + $out) } | ConvertTo-Json -Compress; exit 0 }; [Console]::Error.WriteLine($out); exit 2 } }",
             "statusMessage": "UI バンドルを再生成中"
           }
         ]

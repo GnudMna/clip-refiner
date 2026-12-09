@@ -71,7 +71,7 @@ Invoke-ScriptMain {
     Write-Host 'Git フックを有効化しました'
     Write-Host ''
     Write-Host "  core.hooksPath = $hooksRelativePath"
-    Write-Host '  pre-commit: cargo fmt --check (check-pre-commit.ps1)'
+    Write-Host '  pre-commit: cargo fmt --check + Prettier (check-pre-commit.ps1)'
     Write-Host '  pre-push:   check.ps1 -SkipE2E (fmt / clippy / deny / eslint / test。E2E は /check とリリース前に実行)'
     Write-Host ''
     Write-Host 'スキップ:'
