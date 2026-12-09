@@ -8,7 +8,10 @@ use super::parse_failure::ParseFailure;
 use super::pipeline::{apply_text_pipeline, split_pipeline};
 use super::text_clipboard::{ClipboardIoError, HtmlClipboard, ImageClipboard, TextClipboard};
 use super::transform::markdown::markdown_to_rich_text_html;
-use crate::consts::{MAX_CLIPBOARD_TEXT_BYTES, MAX_PARSER_INPUT_BYTES};
+use crate::consts::{
+    MAX_BASE64_IMAGE_DIMENSION, MAX_BASE64_IMAGE_PIXELS, MAX_CLIPBOARD_TEXT_BYTES,
+    MAX_HTML_NESTING_DEPTH, MAX_PARSER_INPUT_BYTES, REGEX_MATCH_TIMEOUT_MS,
+};
 use crate::security::{format_mib, is_within_clipboard_limit, is_within_parser_limit};
 
 // ======================================================================
@@ -88,23 +91,28 @@ impl ClipboardProcessError {
                 "テキストが処理上限 ({}) を超えているため加工しませんでした",
                 format_mib(MAX_CLIPBOARD_TEXT_BYTES)
             )),
-            Self::RegexTimedOut => Cow::Borrowed(
-                "正規表現の実行が制限時間 (2 秒) を超えたため、元のテキストを維持しました",
-            ),
+            Self::RegexTimedOut => Cow::Owned(format!(
+                "正規表現の実行が制限時間 ({} 秒) を超えたため、元のテキストを維持しました",
+                REGEX_MATCH_TIMEOUT_MS / 1000
+            )),
             Self::ParserInputTooLarge => Cow::Owned(format!(
                 "テキストがパーサー上限 ({}) を超えているため加工しませんでした",
                 format_mib(MAX_PARSER_INPUT_BYTES)
             )),
-            Self::HtmlNestingTooDeep => {
-                Cow::Borrowed("HTML の入れ子が上限 (256 階層) を超えているため加工しませんでした")
-            }
+            Self::HtmlNestingTooDeep => Cow::Owned(format!(
+                "HTML の入れ子が上限 ({MAX_HTML_NESTING_DEPTH} 階層) を超えているため加工しませんでした"
+            )),
             Self::ParseFailed(failure) => Cow::Borrowed(failure.user_message()),
             Self::ReadFailed(_) => Cow::Borrowed("クリップボードの読み取りに失敗しました"),
             Self::WriteFailed(_) => Cow::Borrowed("クリップボードへの書き込みに失敗しました"),
             Self::NoImage => Cow::Borrowed("クリップボードに Excel の描画画像がありません"),
-            Self::ImageTooLarge => Cow::Borrowed(
-                "画像が処理上限 (8192 px / 4096×4096 ピクセル) を超えているため変換しませんでした",
-            ),
+            Self::ImageTooLarge => {
+                // ピクセル数の上限は正方形の一辺で表示する
+                let side = MAX_BASE64_IMAGE_PIXELS.isqrt();
+                Cow::Owned(format!(
+                    "画像が処理上限 ({MAX_BASE64_IMAGE_DIMENSION} px / {side}×{side} ピクセル) を超えているため変換しませんでした"
+                ))
+            }
         }
     }
 
