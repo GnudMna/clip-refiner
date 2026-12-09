@@ -48,6 +48,21 @@ cargo install cargo-llvm-cov --locked
 ./scripts/windows/install-hooks.ps1
 ```
 
+### VS Code
+
+`.vscode/` に推奨拡張機能 (`extensions.json`)・デバッグ構成 (`launch.json`)・タスク (`tasks.json`) を置いている。Rust のデバッグには推奨拡張機能の CodeLLDB を使う。
+
+| デバッグ構成 | 内容 |
+| :--- | :--- |
+| `Debug Tasktray Mode` | 常駐アプリを debug ビルドで起動する ([開発版と製品版の分離](#開発版-debug-ビルド-と製品版の分離)) |
+| `Debug Updater (要引数)` | 更新プログラムを起動する。常駐アプリが渡す `--install-dir` / `--wait-pid` / `--log-dir` を実行時に入力する |
+| `Debug Unit Tests (core / app / updater)` | 各クレートのユニットテスト。テスト名のフィルタを実行時に入力する |
+| `Debug Flow Tests (clip-refiner)` | 統合テスト `flow`。フィルタはモジュール名 (`monitor::` など) でもよい |
+| `Debug UI Logic Test (現在のファイル)` | エディタで開いている UI ロジックテスト (`crates/clip-refiner/tests/ui/*.ts`) を Node.js で実行する |
+| `Debug E2E (Playwright)` | `build:e2e` タスクでビルドしてから E2E を実行する (`PWDEBUG=console`)。前提は [WebView E2E](testing.md#webview-e2e-playwright) と同じ |
+
+タスクは `check` (全体 / `-Quick -SkipE2E`)・`format`・`clippy`・`cargo test`・`build:ui`・`test:ui`・`typecheck`・ESLint・markdownlint・`test:e2e` を用意している。既定のテストタスクは `cargo test --all-targets --features test-helpers`。
+
 ## ソースからのビルド
 
 [初回セットアップ](#初回セットアップ) のあと、リポジトリルートで実行する。ビルドだけなら Node.js は不要。

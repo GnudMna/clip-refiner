@@ -37,6 +37,8 @@ pnpm run test:ui:coverage            # 同上 + UI のカバレッジの下限�
 
 # 完了前の品質チェック一式 (fmt / clippy / rustdoc / deny / pnpm audit / eslint / prettier / tsc / knip / UI カバレッジ / markdownlint / test / e2e)
 ./scripts/windows/check.ps1
+# 作業中は origin/develop からの変更に関係する項目だけに絞れる (PR 前・リリース前は -Quick なしで通す)
+./scripts/windows/check.ps1 -Quick
 # GUI セッションが無い場合は WebView E2E をスキップする
 $env:CLIP_REFINER_SKIP_E2E = '1'; ./scripts/windows/check.ps1
 ```
