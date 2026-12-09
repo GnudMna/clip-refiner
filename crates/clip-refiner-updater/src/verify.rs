@@ -21,9 +21,9 @@ pub(crate) const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 /// 署名ファイル名 (`<asset>.minisig`) を付けても NTFS のファイル名上限 255 に収まる長さ
 const MAX_ASSET_NAME_LEN: usize = 200;
 /// Windows の予約デバイス名 (拡張子付きでもデバイスとして解釈されうる)
-const RESERVED_DEVICE_NAMES: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+const RESERVED_DEVICE_NAMES: [&str; 24] = [
+    "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+    "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
 // ======================================================================
@@ -323,7 +323,13 @@ mod tests {
     /// Windows の予約デバイス名を拡張子付きでも拒否すること
     #[test]
     fn validate_asset_name_rejects_reserved_device_names() {
-        for name in ["CON", "nul.msi", "Com1.portable.zip"] {
+        for name in [
+            "CON",
+            "nul.msi",
+            "Com1.portable.zip",
+            "com0.msi",
+            "LPT0.zip",
+        ] {
             assert_eq!(
                 validate_asset_name(name),
                 Err(UpdateError::AssetNameInvalid),
