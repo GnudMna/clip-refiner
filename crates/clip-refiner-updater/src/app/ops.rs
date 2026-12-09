@@ -93,7 +93,7 @@ impl Ops for SystemOps {
 
     fn install(&mut self, package: &PreparedPackage) -> Result<InstallOutcome, UpdateError> {
         match package {
-            PreparedPackage::Msi { path } => {
+            PreparedPackage::Msi { path, .. } => {
                 let folder = self
                     .application_folder
                     .as_deref()

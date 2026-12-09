@@ -1,4 +1,6 @@
+use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use clip_refiner_core::consts::PORTABLE_MARKER_FILE;
 use serde::Deserialize;
@@ -130,6 +132,8 @@ pub enum PreparedPackage {
     Msi {
         /// ダウンロードした MSI
         path: PathBuf,
+        /// 検証から `msiexec` の実行までファイルを差し替えさせないハンドル
+        lock: FileLock,
     },
     /// 展開済みのポータブル配布物
     Portable {
@@ -137,6 +141,35 @@ pub enum PreparedPackage {
         source_dir: PathBuf,
     },
 }
+
+/// 検証済みファイルの書き込み・削除・名前変更を禁止して開いたままにする読み取りハンドル
+///
+/// 保持している間は、同じユーザーの別プロセスでもファイルを差し替えられない
+/// 手放すと、作業フォルダを削除できるようになる
+#[derive(Debug, Clone)]
+pub struct FileLock(Arc<File>);
+
+impl FileLock {
+    /// 検証済みのハンドルを保持する
+    pub(crate) fn new(file: File) -> Self {
+        Self(Arc::new(file))
+    }
+
+    /// 実在するファイルを使った、差し替え防止なしのダミー (テスト用)
+    #[cfg(test)]
+    pub(crate) fn detached() -> Self {
+        let exe = std::env::current_exe().expect("current exe");
+        Self::new(File::open(exe).expect("open exe"))
+    }
+}
+
+impl PartialEq for FileLock {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for FileLock {}
 
 /// 配布物のインストール結果
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

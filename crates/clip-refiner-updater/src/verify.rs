@@ -1,8 +1,10 @@
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
+use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
 use super::error::UpdateError;
 use super::http;
@@ -132,6 +134,68 @@ pub(crate) fn download_and_verify(
     result
 }
 
+/// 保存済みファイルを書き込み・削除・名前変更できない状態で開き直し、サイズと SHA-256 を検証する
+///
+/// 返したハンドルを保持している間は、同じユーザーの別プロセスでも内容を差し替えられない
+/// ダウンロード直後の検証はストリームに対するものなので、保存後の差し替えはここで検出する
+///
+/// # Arguments
+/// * `path` - 保存済みファイル
+/// * `expected_size` - 期待バイト数
+/// * `expected_sha256` - 期待する SHA-256 (小文字16進 64 桁)
+///
+/// # Returns
+/// * `Result<File, UpdateError>` - 先頭に戻した読み取り専用のハンドル
+pub(crate) fn open_locked_and_verify(
+    path: &Path,
+    expected_size: u64,
+    expected_sha256: &str,
+) -> Result<File, UpdateError> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ.0)
+        .open(path)
+        .map_err(|err| {
+            tracing::warn!("更新ファイルを占有して開けない: {err}");
+            UpdateError::SaveFailed
+        })?;
+
+    let mut hasher = Sha256::new();
+    let mut actual_size = 0u64;
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer).map_err(|err| {
+            tracing::warn!("更新ファイルの読み取りに失敗: {err}");
+            UpdateError::SaveFailed
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+        actual_size += n as u64;
+    }
+
+    if actual_size != expected_size {
+        tracing::warn!(
+            "保存後の更新ファイルサイズ不一致: expected={expected_size} actual={actual_size}"
+        );
+        return Err(UpdateError::SizeMismatch {
+            expected: expected_size,
+            actual: actual_size,
+        });
+    }
+    if to_hex(&hasher.finalize()) != expected_sha256 {
+        tracing::warn!("保存後の更新ファイル SHA-256 不一致");
+        return Err(UpdateError::IntegrityFailed);
+    }
+
+    file.seek(SeekFrom::Start(0)).map_err(|err| {
+        tracing::warn!("更新ファイルの巻き戻しに失敗: {err}");
+        UpdateError::SaveFailed
+    })?;
+    Ok(file)
+}
+
 // ======================================================================
 // プライベート関数
 // ======================================================================
@@ -162,10 +226,17 @@ fn download_and_verify_inner(
     })?;
 
     let mut reader = response.body_mut().as_reader();
-    let mut file = File::create(dest).map_err(|err| {
-        tracing::warn!("更新ファイルの作成に失敗: {err}");
-        UpdateError::SaveFailed
-    })?;
+    // 書き込み中に別プロセスが開いて書き換えるのを防ぐ
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .share_mode(FILE_SHARE_READ.0)
+        .open(dest)
+        .map_err(|err| {
+            tracing::warn!("更新ファイルの作成に失敗: {err}");
+            UpdateError::SaveFailed
+        })?;
 
     let mut hasher = Sha256::new();
     let written = copy_and_hash_limited(

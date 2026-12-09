@@ -3,9 +3,7 @@
 //! リリース時に秘密鍵で各アセットの `<asset>.minisig` を作り、クライアントはビルド時に埋め込んだ公開鍵で検証する
 //! 信頼コメントにバージョンとアセット名を入れて署名するため、署名済みの別アセット (古い版など) へのすり替えも拒否する
 
-use std::fs::File;
 use std::io::Read;
-use std::path::Path;
 
 use minisign_verify::{PublicKey, Signature};
 
@@ -94,7 +92,7 @@ pub(crate) fn download_signature(url: &str) -> Result<String, UpdateError> {
 /// 署名鍵 ID が一致する公開鍵で署名を検証し、信頼コメントが更新先バージョン・アセット名と一致することを確認する
 ///
 /// # Arguments
-/// * `path` - 検証するファイル
+/// * `file` - 検証するファイル (先頭から読める状態で渡す)
 /// * `signature_text` - minisign 署名ファイルの内容
 /// * `version` - 更新先バージョン (`SemVer`、`v` なし)
 /// * `asset_name` - アセット名
@@ -103,7 +101,7 @@ pub(crate) fn download_signature(url: &str) -> Result<String, UpdateError> {
 /// # Returns
 /// * `Result<(), UpdateError>` - 検証に成功した場合は `Ok(())`
 pub(crate) fn verify_file_signature(
-    path: &Path,
+    file: &mut impl Read,
     signature_text: &str,
     version: &str,
     asset_name: &str,
@@ -128,10 +126,6 @@ pub(crate) fn verify_file_signature(
         return Err(UpdateError::SignatureUntrustedKey);
     };
 
-    let mut file = File::open(path).map_err(|err| {
-        tracing::warn!("署名検証対象を開けない: {err}");
-        UpdateError::SignatureInvalid
-    })?;
     let mut buffer = vec![0u8; READ_CHUNK_BYTES];
     loop {
         let n = file.read(&mut buffer).map_err(|err| {
@@ -183,13 +177,25 @@ fn parse_trusted_keys(trusted_keys: &[&str]) -> Vec<PublicKey> {
 // ======================================================================
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::fs::{self, File};
     use std::io::Cursor;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use minisign::KeyPair;
 
     use super::*;
+
+    /// パスのファイルを開いて署名を検証する
+    fn verify_file_signature(
+        path: &Path,
+        signature_text: &str,
+        version: &str,
+        asset_name: &str,
+        trusted_keys: &[&str],
+    ) -> Result<(), UpdateError> {
+        let mut file = File::open(path).expect("open temp file");
+        super::verify_file_signature(&mut file, signature_text, version, asset_name, trusted_keys)
+    }
 
     /// テスト用の一時ファイルへ内容を書き、そのパスを返す
     fn write_temp_file(name: &str, body: &[u8]) -> PathBuf {
