@@ -142,7 +142,7 @@ impl From<ClipboardIoError> for ClipboardProcessError {
 
 /// テキストに加工パイプラインを順に適用する
 ///
-/// クリップボード I/O は行わない。入力サイズ上限を超える場合は `TextTooLarge` を返す
+/// クリップボード I/O は行わない。入力または加工結果がサイズ上限を超える場合は `TextTooLarge` を返す
 ///
 /// # Arguments
 /// * `text` - 加工前のテキスト
@@ -191,6 +191,7 @@ pub fn apply_pipeline_to_text(
             Some(RefineSkipReason::ParseFailed(failure)) => {
                 Err(ClipboardProcessError::ParseFailed(failure))
             }
+            Some(RefineSkipReason::OutputTooLarge) => Err(ClipboardProcessError::TextTooLarge),
             None => Ok(ClipboardProcessOutcome::Unchanged),
         },
     }

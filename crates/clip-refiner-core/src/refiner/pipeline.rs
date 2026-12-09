@@ -1,6 +1,7 @@
-use super::context::RefineContext;
+use super::context::{RefineContext, RefineSkipReason};
 use super::dispatch::Refiner;
 use super::mode::RefineMode;
+use crate::security::is_within_clipboard_limit;
 
 // ======================================================================
 // パイプライン分割
@@ -39,6 +40,9 @@ pub fn split_pipeline(pipeline: &[RefineMode]) -> (Vec<RefineMode>, Option<Refin
 /// * `modes` - 適用するテキスト変換モード列
 /// * `ctx` - 設定依存の加工パラメータ
 ///
+/// 各段の出力が `MAX_CLIPBOARD_TEXT_BYTES` を超えた場合はそこで打ち切り、
+/// 途中結果は返さず `RefineSkipReason::OutputTooLarge` を記録して `None` を返す
+///
 /// # Returns
 /// * `Option<String>` - いずれかの段で変更があった場合は加工後テキスト、変更がなければ `None`
 pub fn apply_text_pipeline(
@@ -55,6 +59,15 @@ pub fn apply_text_pipeline(
 
     for mode in modes {
         let refined = mode.refine(&current, ctx);
+        // 正規表現ステップは元テキストを返しつつ超過を記録するため、記録も見る
+        if !is_within_clipboard_limit(&refined)
+            || ctx.skip_reason() == Some(RefineSkipReason::OutputTooLarge)
+        {
+            // 先に記録された別理由より、出力超過を優先して報告する
+            ctx.clear_skip_reason();
+            ctx.record_skip(RefineSkipReason::OutputTooLarge);
+            return None;
+        }
         if refined.as_ref() != current.as_str() {
             current = refined.into_owned();
             changed = true;
@@ -101,6 +114,23 @@ mod tests {
         let input = "  %E3%81%82  ";
         let result = apply_text_pipeline(input, &[RefineMode::UrlDecode, RefineMode::Trim], &ctx);
         assert_eq!(result, Some("あ".to_string()));
+    }
+
+    /// 加工結果が上限を超える場合は途中結果を返さず、超過を記録すること
+    #[test]
+    fn apply_text_pipeline_aborts_on_oversized_output() {
+        use crate::config::RegexSettings;
+        use crate::consts::MAX_CLIPBOARD_TEXT_BYTES;
+
+        let ctx = RefineContext::with_regex(RegexSettings::single("x*", "y".repeat(64)));
+        let input = format!("  {}  ", "a".repeat(MAX_CLIPBOARD_TEXT_BYTES / 2));
+        // 前段で変更があっても、後段の超過で全体を打ち切る
+        let modes = [RefineMode::Trim, RefineMode::RegexReplace];
+        assert_eq!(apply_text_pipeline(&input, &modes, &ctx), None);
+        assert_eq!(
+            ctx.take_skip_reason(),
+            Some(RefineSkipReason::OutputTooLarge)
+        );
     }
 
     /// 変更がない場合は `None` を返すようにすること

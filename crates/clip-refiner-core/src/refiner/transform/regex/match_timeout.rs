@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use tracing::warn;
 
-use crate::consts::{REGEX_MATCH_MAX_IN_FLIGHT, REGEX_MATCH_TIMEOUT_MS};
+use crate::consts::{MAX_CLIPBOARD_TEXT_BYTES, REGEX_MATCH_MAX_IN_FLIGHT, REGEX_MATCH_TIMEOUT_MS};
 
 // ======================================================================
 // マッチ実行タイムアウト
@@ -197,12 +197,14 @@ pub(super) fn check_cancel(cancel: &MatchCancel) -> Result<(), RegexMatchTimeout
 }
 
 /// キャンセル可能な置換を実行する
+///
+/// 出力が `MAX_CLIPBOARD_TEXT_BYTES` を超えた時点で打ち切り `Ok(None)` を返す
 pub(super) fn replace_all_cancellable(
     re: &Regex,
     text: &str,
     replacement: &str,
     cancel: &MatchCancel,
-) -> Result<String, RegexMatchTimeout> {
+) -> Result<Option<String>, RegexMatchTimeout> {
     check_cancel(cancel)?;
     let mut out = String::new();
     let mut last = 0;
@@ -215,10 +217,16 @@ pub(super) fn replace_all_cancellable(
         out.push_str(&text[last..m.start()]);
         caps.expand(replacement, &mut out);
         last = m.end();
+        if out.len() > MAX_CLIPBOARD_TEXT_BYTES {
+            return Ok(None);
+        }
     }
     check_cancel(cancel)?;
     out.push_str(&text[last..]);
-    Ok(out)
+    if out.len() > MAX_CLIPBOARD_TEXT_BYTES {
+        return Ok(None);
+    }
+    Ok(Some(out))
 }
 
 /// キャンセル可能な抽出を実行する
@@ -441,5 +449,16 @@ mod tests {
         cancel.cancel();
         let result = replace_all_cancellable(&re, text, "X", &cancel);
         assert_eq!(result, Err(RegexMatchTimeout));
+    }
+
+    /// 置換結果が上限を超える場合は打ち切って `None` を返すこと
+    #[test]
+    fn test_replace_all_cancellable_stops_on_output_limit() {
+        let re = Regex::new(r"x*").expect("pattern");
+        let text = "a".repeat(1024 * 1024);
+        let replacement = "y".repeat(64);
+        let cancel = MatchCancel::new();
+        let result = replace_all_cancellable(&re, &text, &replacement, &cancel);
+        assert_eq!(result, Ok(None));
     }
 }

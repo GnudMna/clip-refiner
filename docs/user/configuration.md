@@ -120,7 +120,7 @@ notify_result = false
 
 | 対象 | 上限 |
 | :--- | :--- |
-| クリップボード本文 | 2 MiB |
+| クリップボード本文 | 2 MiB (加工結果にも適用。超えた場合は加工しない) |
 | JSON / YAML / Markdown パーサー入力 | 1 MiB |
 | HTML→Markdown の要素の入れ子 | 256 階層 |
 | Excel ⇔ Markdown 表のセル数 (行数×最大列数) | 2000000 個 |

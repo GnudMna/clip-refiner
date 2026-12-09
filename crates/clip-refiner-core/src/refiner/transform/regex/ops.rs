@@ -19,6 +19,8 @@ enum StepOutcome {
     Changed(String),
     /// マッチ実行がタイムアウトした
     TimedOut,
+    /// 置換結果がサイズ上限を超えた
+    TooLarge,
 }
 
 // ======================================================================
@@ -122,6 +124,11 @@ where
                 ctx.record_skip(RefineSkipReason::RegexTimedOut);
                 return on_match_timeout(text);
             }
+            StepOutcome::TooLarge => {
+                ctx.clear_skip_reason();
+                ctx.record_skip(RefineSkipReason::OutputTooLarge);
+                return Cow::Borrowed(text);
+            }
         }
     }
 
@@ -147,8 +154,9 @@ fn apply_replace_step(
     match run_with_match_timeout(move |cancel| {
         replace_all_cancellable(&re, &owned_text, &replacement, cancel)
     }) {
-        Ok(result) if result == text => StepOutcome::Unchanged,
-        Ok(result) => StepOutcome::Changed(result),
+        Ok(Some(result)) if result == text => StepOutcome::Unchanged,
+        Ok(Some(result)) => StepOutcome::Changed(result),
+        Ok(None) => StepOutcome::TooLarge,
         Err(RegexMatchTimeout) => StepOutcome::TimedOut,
     }
 }
