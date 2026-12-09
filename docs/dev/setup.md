@@ -8,7 +8,7 @@
 
 | 用途 | 必要なもの |
 | :--- | :--- |
-| Rust のビルド・テスト | [Rustup](https://www.rust-lang.org/tools/install) (`rust-toolchain.toml` により Rust 1.100、rustfmt、Clippy、rust-analyzer 用の rust-src を使用)、Visual Studio 2022 以降の **Desktop development with C++** ワークロード |
+| Rust のビルド・テスト | [Rustup](https://www.rust-lang.org/tools/install) (`rust-toolchain.toml` により Rust 1.100、rustfmt、Clippy、rust-analyzer、rust-analyzer 用の rust-src を使用)、Visual Studio 2022 以降の **Desktop development with C++** ワークロード |
 | `scripts/windows/*.ps1` | [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) |
 | UI の静的解析・UI ロジックテスト | [Node.js](https://nodejs.org/) 26 以上 (`.node-version` と `engines` で揃えている。`engines` を満たさないと `pnpm install` が失敗する) と [pnpm](https://pnpm.io/installation) 11 以上 (版は `package.json` の `packageManager` で固定) |
 | WebView E2E | 対話可能なデスクトップセッション、[WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) |
