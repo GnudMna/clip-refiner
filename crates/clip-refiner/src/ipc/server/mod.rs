@@ -25,6 +25,7 @@ use super::protocol::{
     BoundedLine, OneshotIpcRequest, OneshotIpcResponse, parse_request, read_bounded_line,
 };
 use super::session::resident_pipe_name;
+use crate::consts;
 use crate::tray::worker::ClipboardWorkerHandle;
 
 pub(in crate::ipc) use self::pipe::create_pipe_instance_named;
@@ -436,6 +437,16 @@ fn dispatch_request(
 
     if pipeline.is_empty() {
         return OneshotIpcResponse::error(request_id, "加工パイプラインが空です");
+    }
+
+    if pipeline.len() > consts::MAX_PIPELINE_LENGTH {
+        return OneshotIpcResponse::error(
+            request_id,
+            format!(
+                "加工パイプラインが長すぎます (上限 {} 段)",
+                consts::MAX_PIPELINE_LENGTH
+            ),
+        );
     }
 
     match worker.process_oneshot(pipeline, refine_ctx, WORKER_REPLY_TIMEOUT) {

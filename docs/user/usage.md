@@ -38,7 +38,7 @@
 | オプション | 説明 |
 | :--- | :--- |
 | `-m`, `--mode <MODE>` | ワンショットで実行する変換モード |
-| `--pipeline <MODE>...` | 順に適用するモード列 (`--mode` より優先) |
+| `--pipeline <MODE>...` | 順に適用するモード列 (`--mode` より優先。最大 10 段) |
 | `--regex-preset <NAME>` | 正規表現プリセット名 (ワンショット時。表示名と完全に一致する最初のプリセット) |
 | `--regex-pattern`, `--regex-replacement` | 正規表現の 1 ステップ上書き (ワンショット時) |
 | `--regex-case-insensitive`, `--regex-multiline` | 正規表現フラグ |
