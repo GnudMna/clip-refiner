@@ -9,16 +9,121 @@
             "type": "lldb",
             "request": "launch",
             "cargo": {
-                "args": [
-                    "build",
-                    "-p",
-                    "clip-refiner",
-                    "--bin=ClipRefiner"
-                ]
+                "args": ["build", "-p", "clip-refiner", "--bin=ClipRefiner"]
             },
             "args": [],
             "cwd": "${workspaceFolder}",
             "stopOnEntry": false
+        },
+        {
+            // 引数は常駐アプリから渡される形式 (すべて必須・絶対パス)
+            "name": "Debug Updater (要引数)",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": ["build", "-p", "clip-refiner-updater", "--bin=ClipRefinerUpdater"]
+            },
+            "args": [
+                "--install-dir",
+                "${input:updaterInstallDir}",
+                "--wait-pid",
+                "${input:updaterWaitPid}",
+                "--log-dir",
+                "${input:updaterLogDir}"
+            ],
+            "cwd": "${workspaceFolder}",
+            "stopOnEntry": false
+        },
+        {
+            "name": "Debug Unit Tests (core)",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": ["test", "--no-run", "-p", "clip-refiner-core", "--lib", "--features", "test-helpers"]
+            },
+            "args": ["${input:testFilter}"],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Debug Unit Tests (app)",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": ["test", "--no-run", "-p", "clip-refiner", "--lib", "--features", "test-helpers"]
+            },
+            "args": ["${input:testFilter}"],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Debug Unit Tests (updater)",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": ["test", "--no-run", "-p", "clip-refiner-updater", "--lib", "--features", "test-helpers"]
+            },
+            "args": ["${input:testFilter}"],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Debug Flow Tests (clip-refiner)",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": ["test", "--no-run", "-p", "clip-refiner", "--test", "flow", "--features", "test-helpers"]
+            },
+            "args": ["${input:testFilter}"],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Debug UI Logic Test (現在のファイル)",
+            "type": "node",
+            "request": "launch",
+            "program": "${file}",
+            "runtimeArgs": ["--test"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "skipFiles": ["<node_internals>/**"]
+        },
+        {
+            "name": "Debug E2E (Playwright)",
+            "type": "node",
+            "request": "launch",
+            "program": "${workspaceFolder}/node_modules/@playwright/test/cli.js",
+            "args": ["test", "-c", "e2e/playwright.config.ts", "${input:e2eFilter}"],
+            "cwd": "${workspaceFolder}",
+            "env": { "PWDEBUG": "console" },
+            "console": "integratedTerminal",
+            "skipFiles": ["<node_internals>/**"]
+        }
+    ],
+    "inputs": [
+        {
+            "id": "testFilter",
+            "type": "promptString",
+            "description": "テスト名のフィルタ (空なら全件)",
+            "default": ""
+        },
+        {
+            "id": "e2eFilter",
+            "type": "promptString",
+            "description": "E2E のファイル名・タイトルのフィルタ (空なら全件)",
+            "default": ""
+        },
+        {
+            "id": "updaterInstallDir",
+            "type": "promptString",
+            "description": "ClipRefiner.exe のあるフォルダ (絶対パス)"
+        },
+        {
+            "id": "updaterWaitPid",
+            "type": "promptString",
+            "description": "終了を待つ PID",
+            "default": "0"
+        },
+        {
+            "id": "updaterLogDir",
+            "type": "promptString",
+            "description": "ログの出力先フォルダ (絶対パス)"
         }
     ]
 }
