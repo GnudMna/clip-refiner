@@ -14,6 +14,26 @@ const SKIPPED_TAGS: [&str; 8] = [
     "head", "link", "meta", "noscript", "script", "style", "template", "title",
 ];
 
+/// 終了タグを持たない要素
+const VOID_TAGS: [&str; 14] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+
+/// 終了タグを省略でき、同種の開始で暗黙に閉じる要素
+///
+/// 入れ子にならないため深さに数えない
+const OPTIONAL_END_TAGS: [&str; 16] = [
+    "li", "p", "td", "th", "tr", "thead", "tbody", "tfoot", "dt", "dd", "option", "optgroup",
+    "colgroup", "caption", "rt", "rp",
+];
+
+/// 内側の要素で `/>` が自己終了になる外部要素のルート
+const FOREIGN_ROOT_TAGS: [&str; 2] = ["svg", "math"];
+
+/// 中身をタグとして解釈しない要素
+const RAW_TEXT_TAGS: [&str; 4] = ["script", "style", "textarea", "title"];
+
 // ======================================================================
 // 変換結果
 // ======================================================================
@@ -45,6 +65,12 @@ pub(crate) enum HtmlToMarkdownResult {
 pub(crate) fn html_to_markdown(html: &str) -> HtmlToMarkdownResult {
     if !looks_like_html(html) {
         return HtmlToMarkdownResult::NotHtml;
+    }
+
+    // パース時間は入れ子の深さに対して二乗で増えるため、パース前に文字列走査で弾く
+    if scan_exceeds_nesting_depth(html, MAX_HTML_NESTING_DEPTH) {
+        tracing::debug!("HTML の入れ子が上限を超えているためスキップ (html_to_markdown)");
+        return HtmlToMarkdownResult::TooDeep;
     }
 
     let converter = HtmlToMarkdown::builder()
@@ -104,6 +130,105 @@ fn markdown_options() -> Options {
         ol_number_spacing: 1,
         ..Options::default()
     }
+}
+
+/// パース前に、開きタグの積み上げ数が `limit` を超えるか判定する
+///
+/// 空要素・終了タグ省略可の要素・生テキスト要素は数えず、対応する開きタグのない
+/// 終了タグは無視する。外部要素 (SVG・MathML) の内側の `/>` は自己終了として数えない
+/// 終了タグ省略可の要素を使ってパーサが深い木を作る入力は数えきれず、その場合はパース時間を
+/// 守れない。スタック枯渇はパース後の検査で防ぐ
+/// 走査は入力長に線形で、積み上げが `limit` を超えた時点で打ち切る
+///
+/// # Arguments
+/// * `html` - 検査対象の HTML
+/// * `limit` - 許容する入れ子の最大深さ
+///
+/// # Returns
+/// * `bool` - 上限を超える場合は `true`
+fn scan_exceeds_nesting_depth(html: &str, limit: usize) -> bool {
+    let bytes = html.as_bytes();
+    let mut open: Vec<String> = Vec::new();
+    let mut i = 0;
+    while let Some(offset) = bytes[i..].iter().position(|&b| b == b'<') {
+        i += offset + 1;
+        let Some(&next) = bytes.get(i) else { break };
+        if next == b'!' {
+            i = if bytes[i..].starts_with(b"!--") {
+                find_after(bytes, i + 3, b"-->")
+            } else {
+                find_after(bytes, i, b">")
+            };
+            continue;
+        }
+        let closing = next == b'/';
+        let name_start = if closing { i + 1 } else { i };
+        let name_len = bytes[name_start.min(bytes.len())..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .count();
+        if name_len == 0 || !bytes[name_start].is_ascii_alphabetic() {
+            continue;
+        }
+        let name = html[name_start..name_start + name_len].to_ascii_lowercase();
+        let (end, self_closed) = skip_tag_end(bytes, name_start + name_len);
+        i = end;
+        // 外部要素 (SVG・MathML) の `/>` は自己終了として扱われる。HTML 要素の `<div/>` は開きタグ
+        let foreign = FOREIGN_ROOT_TAGS.contains(&name.as_str())
+            || open.iter().any(|n| FOREIGN_ROOT_TAGS.contains(&n.as_str()));
+        if !closing && self_closed && foreign {
+            continue;
+        }
+        if closing {
+            if let Some(pos) = open.iter().rposition(|n| *n == name) {
+                open.truncate(pos);
+            }
+            continue;
+        }
+        if RAW_TEXT_TAGS.contains(&name.as_str()) {
+            i = find_after(bytes, i, format!("</{name}").as_bytes());
+        } else if !VOID_TAGS.contains(&name.as_str()) && !OPTIONAL_END_TAGS.contains(&name.as_str())
+        {
+            open.push(name);
+            if open.len() > limit {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `needle` を (大文字小文字を区別せず) 探し、直後の位置を返す。無ければ入力末尾
+fn find_after(bytes: &[u8], from: usize, needle: &[u8]) -> usize {
+    let from = from.min(bytes.len());
+    bytes[from..]
+        .windows(needle.len())
+        .position(|w| w.eq_ignore_ascii_case(needle))
+        .map_or(bytes.len(), |p| from + p + needle.len())
+}
+
+/// タグ内の属性を読み飛ばし、`>` の直後の位置と `/>` で終わったかを返す
+///
+/// `>` が無ければ入力末尾を返す。`=` の直後に現れる引用符だけを属性値の開始として扱う
+fn skip_tag_end(bytes: &[u8], from: usize) -> (usize, bool) {
+    let mut i = from;
+    let mut prev = 0u8;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'>' => return (i + 1, prev == b'/'),
+            b'"' | b'\'' if prev == b'=' => {
+                i = bytes[i + 1..]
+                    .iter()
+                    .position(|&c| c == b)
+                    .map_or(bytes.len(), |p| i + 1 + p);
+                prev = b;
+            }
+            _ if b.is_ascii_whitespace() => {}
+            _ => prev = b,
+        }
+        i += 1;
+    }
+    (bytes.len(), false)
 }
 
 /// DOM の深さが `limit` を超えるか判定する
@@ -205,6 +330,50 @@ mod tests {
     fn rejects_too_deep_nesting() {
         let depth = MAX_HTML_NESTING_DEPTH + 1;
         let html = format!("{}x{}", "<div>".repeat(depth), "</div>".repeat(depth));
+        assert_eq!(html_to_markdown(&html), HtmlToMarkdownResult::TooDeep);
+    }
+
+    /// 深い入れ子をパースせずに弾き、短時間で返すこと
+    #[test]
+    fn rejects_deep_nesting_quickly_before_parsing() {
+        let started = std::time::Instant::now();
+        for html in [
+            "<div>".repeat(200_000),
+            "<ul><li>".repeat(100_000),
+            "<div></b>".repeat(100_000),
+        ] {
+            assert_eq!(html_to_markdown(&html), HtmlToMarkdownResult::TooDeep);
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// 終了タグを省略した平坦なリストは入れ子として数えないこと
+    #[test]
+    fn flat_unclosed_items_are_not_deep() {
+        let html = format!("<ul>{}</ul>", "<li>a".repeat(5_000));
+        assert!(matches!(
+            html_to_markdown(&html),
+            HtmlToMarkdownResult::Converted(_)
+        ));
+    }
+
+    /// SVG 内に並ぶ自己終了タグを入れ子として数えないこと
+    #[test]
+    fn svg_self_closing_elements_are_not_deep() {
+        let html = format!(
+            "<p>a</p><svg>{}</svg>",
+            "<path d=\"M0 0\"/>".repeat(MAX_HTML_NESTING_DEPTH + 44)
+        );
+        assert!(matches!(
+            html_to_markdown(&html),
+            HtmlToMarkdownResult::Converted(_)
+        ));
+    }
+
+    /// HTML 要素の `<div/>` は開きタグとして数え、深い入れ子を弾くこと
+    #[test]
+    fn html_self_closing_div_counts_as_open() {
+        let html = "<div/>".repeat(MAX_HTML_NESTING_DEPTH + 1);
         assert_eq!(html_to_markdown(&html), HtmlToMarkdownResult::TooDeep);
     }
 
