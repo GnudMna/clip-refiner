@@ -313,7 +313,8 @@ function Import-WindowsMsvcBuildEnvironment {
 
 # Cargo の target ディレクトリを解決する
 #
-# `cargo metadata` の JSON はコンソールコードページ次第で日本語パスが化けるため使わない
+# `CARGO_TARGET_DIR` だけでなく `.cargo/config.toml` の `target-dir` も反映するため `cargo metadata` に問い合わせる。
+# JSON は UTF-8 で出力されるため、読み取る間だけコンソールの出力エンコーディングを合わせる (日本語パスの化け対策)
 function Get-CargoTargetDirectory {
     [CmdletBinding()]
     param(
@@ -321,11 +322,22 @@ function Get-CargoTargetDirectory {
         [string]$ProjectRoot
     )
 
-    if (-not [string]::IsNullOrWhiteSpace($env:CARGO_TARGET_DIR)) {
-        return [System.IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)
+    $previousEncoding = [Console]::OutputEncoding
+    # 設定ファイルはカレントディレクトリから探索されるため、プロジェクトルートで実行する
+    Push-Location -LiteralPath $ProjectRoot
+    try {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $json = cargo metadata --format-version 1 --no-deps
+        if ($LASTEXITCODE -ne 0) {
+            throw "エラー: cargo metadata が終了コード $LASTEXITCODE で失敗しました"
+        }
+    }
+    finally {
+        [Console]::OutputEncoding = $previousEncoding
+        Pop-Location
     }
 
-    return Join-Path $ProjectRoot 'target'
+    return ($json | ConvertFrom-Json).target_directory
 }
 
 # 指定 triple のリリース実行ファイル置き場を返す
@@ -424,7 +436,7 @@ function Resolve-ReleaseExecutable {
 $checked
 
 先にリリースビルドを実行するか、-SkipBuild を外してください。
-CARGO_TARGET_DIR を使っている場合は、ビルド時と同じ値がこのシェルにも設定されているか確認してください。
+CARGO_TARGET_DIR や target-dir を使っている場合は、ビルド時と同じ設定になっているか確認してください。
 "@
 }
 

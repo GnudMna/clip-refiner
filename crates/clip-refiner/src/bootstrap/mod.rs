@@ -12,10 +12,10 @@ mod temp_cleanup;
 use anyhow::Result;
 use clap::Parser;
 
-use crate::log_error;
 use crate::platform;
 use crate::tray;
 use crate::user_error::fatal_startup;
+use crate::{log_error, log_warn};
 use args::{Args, is_oneshot};
 use instance::ensure_single_instance;
 use logging::{setup_console, setup_logging};
@@ -76,6 +76,10 @@ fn run_application(args: &Args) -> Result<()> {
     } else {
         // 更新や WebView2 の作業ディレクトリのうち、古いものを削除する
         remove_stale_temp_dirs();
+        // フォルダ移動後に残った古い自動起動の登録を削除する
+        if let Err(err) = platform::autostart::remove_stale_entry() {
+            log_warn!("古い自動起動の登録の削除に失敗: {:#}", err);
+        }
         tray::run_loop(args.e2e_window)
     }
 }

@@ -117,6 +117,8 @@ pub(super) fn run_flow(ui: &impl Ui, ops: &mut impl Ops) {
     if ui.begin_apply() {
         apply(ui, ops, &update, &package);
     }
+    // 差し替え防止のハンドルを手放してから作業フォルダを削除する
+    drop(package);
     ops.cleanup(&update);
 }
 
@@ -280,6 +282,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::types::FileLock;
 
     /// 表示したページを記録し、決めた順に操作を返す画面
     struct FakeUi {
@@ -366,6 +369,7 @@ mod tests {
                 updatable: Ok(()),
                 prepared: Ok(PreparedPackage::Msi {
                     path: PathBuf::from("app.msi"),
+                    lock: FileLock::detached(),
                 }),
                 request: Ok(()),
                 exits: true,

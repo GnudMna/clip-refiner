@@ -5,13 +5,17 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::super::protocol::{BoundedLine, read_bounded_line};
+use super::super::protocol::{
+    BoundedLine, OneshotIpcRequest, OneshotIpcStatus, OneshotRegexOverride, read_bounded_line,
+};
 use super::overlapped::{DeadlineReader, PipeWriter};
 use super::pipe::{connect_pipe, create_pipe_instance_named};
 use super::{
-    ActiveSlots, MAX_ACTIVE_CONNECTIONS, OneshotIpcServer, REQUEST_READ_TIMEOUT, should_claim_name,
-    wait_for_free_slot,
+    ActiveSlots, MAX_ACTIVE_CONNECTIONS, OneshotIpcServer, REQUEST_READ_TIMEOUT, dispatch_request,
+    should_claim_name, wait_for_free_slot,
 };
+use crate::consts;
+use crate::refiner::RefineMode;
 use crate::test_helpers::{stub_worker, test_app_state_arc, wait_for_oneshot_pipe};
 
 /// 期限付き読み取りテストの期限
@@ -248,4 +252,22 @@ fn deadline_reader_reads_pending_data_after_disconnect() {
         read_line_with_deadline(&server).expect("read"),
         BoundedLine::Line("ping".into())
     );
+}
+
+/// 上限を超える段数のパイプラインはワーカーへ渡さず拒否すること
+#[test]
+fn dispatch_request_rejects_pipeline_over_limit() {
+    let (worker, _rx) = stub_worker(&test_app_state_arc());
+    let request = OneshotIpcRequest::ProcessClipboard {
+        request_id: "req-long".into(),
+        pipeline: vec![RefineMode::Trim; consts::MAX_PIPELINE_LENGTH + 1],
+        regex: OneshotRegexOverride::default(),
+    };
+
+    let response = dispatch_request(request, &worker);
+
+    // 要求 ID を引き継ぎ、長さ超過のエラーを返す
+    assert_eq!(response.request_id, "req-long");
+    assert_eq!(response.status, OneshotIpcStatus::Error);
+    assert!(response.message.contains("長すぎ"));
 }

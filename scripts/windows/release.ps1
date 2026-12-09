@@ -18,7 +18,7 @@
 #   -Version x.y.z             明示的な新バージョン指定 (-Bump と排他)
 #   -Date yyyy-MM-dd           リリース日 (既定: 本日)
 #   -DryRun                    変更内容を表示するのみ
-#   -SkipCheck                 check.ps1 (fmt / clippy / deny / eslint / test / e2e) をスキップ
+#   -SkipCheck                 check.ps1 (fmt / clippy / deny / eslint / test / e2e) と実機ホットキー登録テストをスキップ
 #   -SkipMsi                   build-msi.ps1 をスキップ
 #   -SkipPortable              build-portable.ps1 をスキップ
 #   -NoCommit                  Git コミットを作成しない
@@ -60,6 +60,7 @@ Invoke-ScriptMain {
     . (Join-Path $PSScriptRoot '..\common\cd-project-root.ps1')
     . (Join-Path $PSScriptRoot '..\common\release-version.ps1')
     . (Join-Path $PSScriptRoot '..\common\update-signing.ps1')
+    . (Join-Path $PSScriptRoot '..\common\cargo.ps1')
 
     if ($Date -notmatch '^\d{4}-\d{2}-\d{2}$') {
         throw "エラー: -Date は yyyy-MM-dd 形式で指定してください: $Date"
@@ -132,6 +133,13 @@ Invoke-ScriptMain {
         if ($LASTEXITCODE -ne 0) {
             throw "エラー: check.ps1 が終了コード $LASTEXITCODE で失敗しました"
         }
+        Write-Host ''
+
+        # 実機のホットキー登録は通常のテストに含めないため、リリース前に実行する。
+        # 常駐中の ClipRefiner が同じキーを使っていると失敗するので、終了してから実行する
+        Write-Host '実機のホットキー登録テストを実行します (cargo test -- --ignored)...'
+        Write-Host ''
+        Invoke-CargoIgnoredTest
         Write-Host ''
     } else {
         Write-Host '品質チェックをスキップしました (-SkipCheck)'

@@ -1,5 +1,5 @@
 import { test as base, expect, chromium, type Browser, type Page } from '@playwright/test';
-import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -18,10 +18,13 @@ export const TINY_PNG_DATA_URL =
  * E2E 用 ClipRefiner.exe の既定パスを解決する
  */
 function defaultExePath(): string {
-    if (process.env.CARGO_TARGET_DIR) {
-        return path.resolve(process.env.CARGO_TARGET_DIR, 'debug', 'ClipRefiner.exe');
-    }
-    return path.resolve(process.cwd(), 'target', 'debug', 'ClipRefiner.exe');
+    // `CARGO_TARGET_DIR` と `.cargo/config.toml` の `target-dir` の両方を反映する
+    const metadata = JSON.parse(
+        execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
+            encoding: 'utf8',
+        })
+    ) as { target_directory: string };
+    return path.join(metadata.target_directory, 'debug', 'ClipRefiner.exe');
 }
 
 type E2eWindow = 'settings' | 'quick' | 'clip';

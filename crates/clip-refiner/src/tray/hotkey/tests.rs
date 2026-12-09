@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use global_hotkey::{GlobalHotKeyManager, HotKeyState};
 use tao::event_loop::ControlFlow;
 
-use super::register::HotkeyRegistrationFailure;
+use super::register::{HotkeyRegistrar, HotkeyRegistrationFailure};
 use super::*;
 use crate::config::HotkeySettings;
 use crate::refiner::RefineMode;
@@ -77,10 +77,9 @@ impl HotkeyTestContext {
     }
 }
 
-/// 常駐中の本体や他アプリと衝突しにくいキーを割り当てる
+/// テスト用のキー割り当てを返す
 ///
-/// 本体の既定 (固定キー・お気に入りスロットとも `Alt+Shift` 系) と重ならないよう
-/// テスト用キーは `Alt+Ctrl+Shift` 系に限り、並列実行される他テストとも重ならない範囲を使う
+/// 登録先はインメモリのため OS とは衝突しない。同一ハンドラ内で重複しないよう割り当てる
 /// お気に入りスロットは未指定だと既定キーになるため明示する
 fn test_hotkeys() -> HotkeySettings {
     HotkeySettings {
@@ -101,7 +100,7 @@ fn test_hotkeys() -> HotkeySettings {
     }
 }
 
-/// UI 相互排他テスト用 (既存テストの登録と衝突しないキー)
+/// UI 相互排他テスト用のキー割り当て
 fn ui_test_hotkeys() -> HotkeySettings {
     HotkeySettings {
         quick_selector: "Alt+Ctrl+Shift+F1".to_string(),
@@ -120,20 +119,18 @@ fn ui_test_hotkeys() -> HotkeySettings {
 
 /// ホットキー登録の失敗が無いことを検証する
 ///
-/// 他プロセスが同じキーを占有していると登録に失敗するため、どのキーが何の理由で失敗したかを出す
+/// どのキーが何の理由で失敗したかを出す
 fn assert_registered(failures: &[HotkeyRegistrationFailure], context: &str) {
     assert!(
         failures.is_empty(),
-        "{context}: {}
-常駐中の ClipRefiner や他アプリが同じキーを登録していないか確認する",
+        "{context}: {}",
         format_registration_failures(failures)
     );
 }
 
 /// テスト用ホットキーでハンドラを作り、全キーが登録されたことを検証する
 fn new_registered_handler(hotkeys: &HotkeySettings) -> HotkeyHandler {
-    let (handler, failures) =
-        HotkeyHandler::new(hotkeys, &[]).expect("テスト用ホットキーハンドラの初期化に失敗");
+    let (handler, failures) = HotkeyHandler::new_in_memory(hotkeys);
     assert_registered(&failures, "テスト用ホットキーの登録に失敗");
     handler
 }
@@ -489,7 +486,7 @@ fn hotkey_listener_stops_within_recv_timeout() {
 
 /// 他アプリと衝突したホットキーがあっても、`reload` で残りのホットキーを再登録できること
 ///
-/// 衝突キーは別の `GlobalHotKeyManager` で先に占有して再現する
+/// 衝突キーは同じインメモリ登録先を共有する別の登録で先に占有して再現する
 #[test]
 fn reload_registers_remaining_hotkeys_when_one_conflicts() {
     let initial = HotkeySettings {
@@ -507,14 +504,12 @@ fn reload_registers_remaining_hotkeys_when_one_conflicts() {
     };
 
     // 途中のキー (undo) を別マネージャーに占有させ、起動時に登録できなかった状態にする
-    let occupier = GlobalHotKeyManager::new().expect("衝突用マネージャーの初期化に失敗");
+    let os = FakeRegistrar::new();
     let conflict_key = resolve::ResolvedHotkeys::from_settings(&initial).undo;
-    occupier
-        .register(conflict_key)
-        .expect("衝突キーの占有に失敗");
+    os.register(conflict_key).expect("衝突キーの占有に失敗");
 
     let (mut handler, failures) =
-        HotkeyHandler::new(&initial, &[]).expect("ホットキーハンドラの初期化に失敗");
+        HotkeyHandler::with_registrar(Box::new(os.clone()), &initial, &[]);
     assert_eq!(failures.len(), 1, "衝突した 1 件だけが失敗する");
 
     // 衝突キー以外を変更して再登録する
@@ -527,4 +522,46 @@ fn reload_registers_remaining_hotkeys_when_one_conflicts() {
     assert_eq!(failures.len(), 1, "再登録でも衝突した 1 件だけが失敗する");
     assert_eq!(failures[0].binding, "Alt+Ctrl+Shift+F15");
     assert_ne!(handler.quit_hotkey_id(), quit_before);
+}
+
+/// 実際の OS 登録で、登録・再登録・衝突の失敗報告が `FakeRegistrar` と同じ結果になること
+///
+/// 常駐中の本体や他アプリが同じキーを使っていると失敗するため通常は実行せず、
+/// リリーススクリプトが `--ignored` で実行する
+#[test]
+#[ignore = "実機のグローバルホットキーを登録するため、リリーススクリプトが --ignored で実行する"]
+fn real_os_registration_matches_fake() {
+    let initial = HotkeySettings {
+        quick_selector: "Alt+Ctrl+Shift+F13".to_string(),
+        notification: "Alt+Ctrl+Shift+F14".to_string(),
+        auto_refine: "Alt+Ctrl+Shift+F15".to_string(),
+        quit: "Alt+Ctrl+Shift+F16".to_string(),
+        undo: "Alt+Ctrl+Shift+F17".to_string(),
+        clip_selector: "Alt+Ctrl+Shift+F18".to_string(),
+        ocr: "Alt+Ctrl+Shift+F19".to_string(),
+        continuous_record: "Alt+Ctrl+Shift+F20".to_string(),
+        continuous_record_undo: "Alt+Ctrl+Shift+F21".to_string(),
+        continuous_record_paste: "Alt+Ctrl+Shift+F22".to_string(),
+        favorite_mode_slots: Vec::new(),
+    };
+
+    // 通常の登録と、キー変更を伴う再登録が成功する
+    let (mut handler, failures) =
+        HotkeyHandler::new(&initial, &[]).expect("ホットキーハンドラの初期化に失敗");
+    assert_registered(&failures, "実機での登録に失敗");
+    let mut updated = initial.clone();
+    updated.quit = "Alt+Ctrl+Shift+F23".to_string();
+    assert_registered(&handler.reload(&updated, &[]), "実機での再登録に失敗");
+    drop(handler);
+
+    // 別マネージャーが占有しているキーは、失敗一覧に 1 件として報告される
+    let occupier = GlobalHotKeyManager::new().expect("衝突用マネージャーの初期化に失敗");
+    let conflict_key = resolve::ResolvedHotkeys::from_settings(&initial).undo;
+    occupier
+        .register(conflict_key)
+        .expect("衝突キーの占有に失敗");
+    let (_handler, failures) =
+        HotkeyHandler::new(&initial, &[]).expect("ホットキーハンドラの初期化に失敗");
+    assert_eq!(failures.len(), 1, "衝突した 1 件だけが失敗する");
+    assert_eq!(failures[0].binding, "Alt+Ctrl+Shift+F17");
 }

@@ -8,9 +8,9 @@
 
 | 用途 | 必要なもの |
 | :--- | :--- |
-| Rust のビルド・テスト | [Rustup](https://www.rust-lang.org/tools/install) (`rust-toolchain.toml` により Rust 1.100、rustfmt、Clippy、rust-analyzer 用の rust-src を使用)、Visual Studio 2022 以降の **Desktop development with C++** ワークロード |
+| Rust のビルド・テスト | [Rustup](https://www.rust-lang.org/tools/install) (`rust-toolchain.toml` により Rust 1.100、rustfmt、Clippy、rust-analyzer、rust-analyzer 用の rust-src を使用)、Visual Studio 2022 以降の **Desktop development with C++** ワークロード |
 | `scripts/windows/*.ps1` | [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) |
-| UI の静的解析・UI ロジックテスト | [Node.js](https://nodejs.org/) 26 以上 (`.node-version` と `engines` で揃えている。`engines` を満たさないと `npm install` が失敗する) と npm |
+| UI の静的解析・UI ロジックテスト | [Node.js](https://nodejs.org/) 26 以上 (`.node-version` と `engines` で揃えている。`engines` を満たさないと `pnpm install` が失敗する) と [pnpm](https://pnpm.io/installation) 12 以上 (版は `package.json` の `packageManager` で固定) |
 | WebView E2E | 対話可能なデスクトップセッション、[WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) |
 | サプライチェーン監査 | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) |
 | テストの高速化 (任意) | [cargo-nextest](https://nexte.st/)。入っていれば `check.ps1` が doctest 以外のテストをそれで実行する (無ければ `cargo test`) |
@@ -29,7 +29,7 @@ Set-Location clip-refiner
 rustup show active-toolchain
 
 # UI の lint・整形・E2E 用依存
-npm ci
+pnpm install --frozen-lockfile
 
 # check.ps1 のサプライチェーン監査用
 cargo install cargo-deny --locked
@@ -47,6 +47,21 @@ cargo install cargo-llvm-cov --locked
 ```powershell
 ./scripts/windows/install-hooks.ps1
 ```
+
+### VS Code
+
+`.vscode/` に推奨拡張機能 (`extensions.json`)・デバッグ構成 (`launch.json`)・タスク (`tasks.json`) を置いている。Rust のデバッグには推奨拡張機能の CodeLLDB を使う。
+
+| デバッグ構成 | 内容 |
+| :--- | :--- |
+| `Debug Tasktray Mode` | 常駐アプリを debug ビルドで起動する ([開発版と製品版の分離](#開発版-debug-ビルド-と製品版の分離)) |
+| `Debug Updater (要引数)` | 更新プログラムを起動する。常駐アプリが渡す `--install-dir` / `--wait-pid` / `--log-dir` を実行時に入力する |
+| `Debug Unit Tests (core / app / updater)` | 各クレートのユニットテスト。テスト名のフィルタを実行時に入力する |
+| `Debug Flow Tests (clip-refiner)` | 統合テスト `flow`。フィルタはモジュール名 (`monitor::` など) でもよい |
+| `Debug UI Logic Test (現在のファイル)` | エディタで開いている UI ロジックテスト (`crates/clip-refiner/tests/ui/*.ts`) を Node.js で実行する |
+| `Debug E2E (Playwright)` | `build:e2e` タスクでビルドしてから E2E を実行する (`PWDEBUG=console`)。前提は [WebView E2E](testing.md#webview-e2e-playwright) と同じ |
+
+タスクは `check` (全体 / `-Quick -SkipE2E`)・`format`・`clippy`・`cargo test`・`build:ui`・`test:ui`・`typecheck`・ESLint・markdownlint・`test:e2e` を用意している。既定のテストタスクは `cargo test --all-targets --features test-helpers`。
 
 ## ソースからのビルド
 
@@ -149,7 +164,7 @@ cargo install cargo-about --locked --features cli
 
 ポータブルモードの挙動は [ポータブルモード](../user/configuration.md#ポータブルモード) を参照。
 
-再実行時に既存配布フォルダ内の `ClipRefiner.exe` が起動中だと置き換えに失敗する。トレイから終了してから再実行すること。PowerShell 7 (`pwsh`) で実行すること (Windows PowerShell 5.1 では `#requires` により失敗する)。実行ファイルの探索は `$ProjectRoot\target` (または `CARGO_TARGET_DIR`) を使い、`cargo metadata` の JSON は日本語パス化け回避のため使わない。
+再実行時に既存配布フォルダ内の `ClipRefiner.exe` が起動中だと置き換えに失敗する。トレイから終了してから再実行すること。PowerShell 7 (`pwsh`) で実行すること (Windows PowerShell 5.1 では `#requires` により失敗する)。実行ファイルは `cargo metadata` が返す target ディレクトリ (`CARGO_TARGET_DIR` と `.cargo/config.toml` の `target-dir` を反映する) から探索する。
 
 ### 第三者ライセンス表示 (`THIRD_PARTY_NOTICES`)
 
@@ -207,7 +222,7 @@ mdBook の出力には mdBook 自身と他のプロジェクトの素材が含�
 | :--- | :--- |
 | `RUST_LOG` | ログレベル (例: `debug`, `clip_refiner=trace`) |
 | `RUST_BACKTRACE` | `1` のときパニック記録にバックトレースを含める ([ログ](architecture.md#ログ)) |
-| `CARGO_TARGET_DIR` | ビルド出力先。`build-portable.ps1` / `check.ps1` / E2E はこの配下の `ClipRefiner.exe` を探す |
+| `CARGO_TARGET_DIR` | ビルド出力先。`build-portable.ps1` / `check.ps1` / E2E は `.cargo/config.toml` の `target-dir` を含めて解決した出力先の `ClipRefiner.exe` を探す |
 | `CLIP_REFINER_CONFIG_DIR` | 設定ディレクトリの上書き (テスト / E2E / 明示指定向け。未設定時はポータブルの `data` または `%APPDATA%\ClipRefiner`。debug ビルドは `%APPDATA%\ClipRefiner-Dev` ([開発版と製品版の分離](#開発版-debug-ビルド-と製品版の分離))) |
 | `CLIP_REFINER_SIGNING_KEY` | `release.ps1` が更新アセットへ署名するときの minisign 秘密鍵ファイルのパス。リポジトリ外に置く ([更新署名鍵](release.md#更新署名鍵)) |
 | `CLIP_REFINER_REQUIRE_NODE` | `1` のとき Node.js 未インストールで UI ロジックテストを失敗させる (`check.ps1` が設定) |

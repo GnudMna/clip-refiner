@@ -34,7 +34,9 @@ pub mod test_helpers;
 pub use app::run_updater;
 pub use error::UpdateError;
 pub use session::{UpdaterSession, UpdaterSessionEnd, launch_updater, notify_startup_complete};
-pub use types::{AvailableUpdate, PreparedPackage, UpdateCheckOutcome, UpdatePackageKind};
+pub use types::{
+    AvailableUpdate, FileLock, PreparedPackage, UpdateCheckOutcome, UpdatePackageKind,
+};
 
 use std::path::PathBuf;
 

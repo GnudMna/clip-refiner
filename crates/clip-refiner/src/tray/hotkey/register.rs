@@ -21,6 +21,31 @@ pub struct HotkeyRegistrationFailure {
 }
 
 // ======================================================================
+// OS 登録の抽象化
+// ======================================================================
+/// ホットキーの OS 登録・解除を担う抽象
+///
+/// 本体は `GlobalHotKeyManager` を使う。テストは実機のキーを占有しないよう
+/// インメモリの実装へ差し替える
+pub(crate) trait HotkeyRegistrar {
+    /// ホットキーを登録する
+    fn register(&self, hotkey: HotKey) -> Result<(), String>;
+
+    /// ホットキーの登録を解除する
+    fn unregister(&self, hotkey: HotKey) -> Result<(), String>;
+}
+
+impl HotkeyRegistrar for GlobalHotKeyManager {
+    fn register(&self, hotkey: HotKey) -> Result<(), String> {
+        GlobalHotKeyManager::register(self, hotkey).map_err(|e| e.to_string())
+    }
+
+    fn unregister(&self, hotkey: HotKey) -> Result<(), String> {
+        GlobalHotKeyManager::unregister(self, hotkey).map_err(|e| e.to_string())
+    }
+}
+
+// ======================================================================
 // お気に入りホットキー割り当て
 // ======================================================================
 /// お気に入り変換モード用ホットキー割り当て
@@ -39,7 +64,7 @@ struct FavoriteHotkeyBinding {
 /// アプリケーションが非アクティブな状態でも、特定のキー入力を監視して
 /// モード選択UIの表示や設定の切り替えなどを実行する
 pub struct HotkeyHandler {
-    pub(super) manager: GlobalHotKeyManager,
+    manager: Box<dyn HotkeyRegistrar>,
     pub(super) quick_selector_hotkey: HotKey,
     pub(super) notification_hotkey: HotKey,
     pub(super) auto_refine_hotkey: HotKey,
@@ -71,9 +96,30 @@ impl HotkeyHandler {
         favorite_modes: &[RefineMode],
     ) -> Result<(Self, Vec<HotkeyRegistrationFailure>)> {
         let manager = GlobalHotKeyManager::new().map_err(|e| anyhow::anyhow!(e))?;
+        Ok(Self::with_registrar(
+            Box::new(manager),
+            hotkeys,
+            favorite_modes,
+        ))
+    }
+
+    /// 登録先を指定してホットキーハンドラを初期化する
+    ///
+    /// # Arguments
+    /// * `manager` - ホットキーの登録先
+    /// * `hotkeys` - ホットキー割り当て
+    /// * `favorite_modes` - お気に入り登録済み変換モード
+    ///
+    /// # Returns
+    /// * `(Self, Vec<HotkeyRegistrationFailure>)` - 初期化結果と登録失敗一覧
+    pub(crate) fn with_registrar(
+        manager: Box<dyn HotkeyRegistrar>,
+        hotkeys: &HotkeySettings,
+        favorite_modes: &[RefineMode],
+    ) -> (Self, Vec<HotkeyRegistrationFailure>) {
         let resolved = ResolvedHotkeys::from_settings(hotkeys);
         let (mut failures, active_hotkeys) =
-            register_resolved_hotkeys(&manager, hotkeys, &resolved);
+            register_resolved_hotkeys(manager.as_ref(), hotkeys, &resolved);
 
         let mut handler = Self {
             manager,
@@ -91,7 +137,7 @@ impl HotkeyHandler {
             favorite_hotkeys: Vec::new(),
         };
         failures.extend(handler.register_favorite_hotkeys(hotkeys, favorite_modes.len()));
-        Ok((handler, failures))
+        (handler, failures)
     }
 
     /// ホットキー割り当てを再登録する
@@ -118,7 +164,7 @@ impl HotkeyHandler {
 
         let resolved = ResolvedHotkeys::from_settings(hotkeys);
         let (mut failures, active_hotkeys) =
-            register_resolved_hotkeys(&self.manager, hotkeys, &resolved);
+            register_resolved_hotkeys(self.manager.as_ref(), hotkeys, &resolved);
         self.active_hotkeys = active_hotkeys;
 
         self.quick_selector_hotkey = resolved.quick_selector;
@@ -189,7 +235,7 @@ impl HotkeyHandler {
                 .favorite_slot_binding(slot_index)
                 .unwrap_or_default();
             if let Some(failure) = try_register_hotkey(
-                &self.manager,
+                self.manager.as_ref(),
                 favorite_slot_label(slot_index),
                 &binding,
                 hotkey,
@@ -235,7 +281,7 @@ impl HotkeyHandler {
 ///
 /// 登録失敗一覧と、実際に登録できたホットキーを返す
 fn register_resolved_hotkeys(
-    manager: &GlobalHotKeyManager,
+    manager: &dyn HotkeyRegistrar,
     hotkeys: &HotkeySettings,
     resolved: &ResolvedHotkeys,
 ) -> (Vec<HotkeyRegistrationFailure>, Vec<HotKey>) {
@@ -294,17 +340,17 @@ fn register_resolved_hotkeys(
 
 /// 単一ホットキーの OS 登録を試みる
 fn try_register_hotkey(
-    manager: &GlobalHotKeyManager,
+    manager: &dyn HotkeyRegistrar,
     label: String,
     binding: &str,
     hotkey: HotKey,
 ) -> Option<HotkeyRegistrationFailure> {
-    manager.register(hotkey).err().map(|error| {
-        crate::log_warn!("ホットキー '{label}' ({binding}) の登録に失敗: {error}");
+    manager.register(hotkey).err().map(|reason| {
+        crate::log_warn!("ホットキー '{label}' ({binding}) の登録に失敗: {reason}");
         HotkeyRegistrationFailure {
             label,
             binding: binding.to_string(),
-            reason: error.to_string(),
+            reason,
         }
     })
 }
@@ -377,6 +423,22 @@ fn truncate_notification_body(body: &str, max_chars: usize) -> String {
 
     let keep = max_chars.saturating_sub(3);
     format!("{}...", body.chars().take(keep).collect::<String>())
+}
+
+#[cfg(any(test, feature = "test-helpers"))]
+impl HotkeyHandler {
+    /// テスト用: OS に触れないインメモリ登録先でハンドラを初期化する
+    ///
+    /// # Arguments
+    /// * `hotkeys` - ホットキー割り当て
+    ///
+    /// # Returns
+    /// * `(Self, Vec<HotkeyRegistrationFailure>)` - ハンドラと登録失敗一覧
+    pub(crate) fn new_in_memory(
+        hotkeys: &HotkeySettings,
+    ) -> (Self, Vec<HotkeyRegistrationFailure>) {
+        Self::with_registrar(Box::new(super::FakeRegistrar::new()), hotkeys, &[])
+    }
 }
 
 #[cfg(test)]

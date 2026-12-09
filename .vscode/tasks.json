@@ -1,0 +1,101 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "check (全体)",
+            "type": "shell",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "./scripts/windows/check.ps1"],
+            "group": "test",
+            "problemMatcher": [],
+            "presentation": { "panel": "dedicated", "clear": true }
+        },
+        {
+            "label": "check (-Quick)",
+            "type": "shell",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "./scripts/windows/check.ps1", "-Quick", "-SkipE2E"],
+            "group": "test",
+            "problemMatcher": [],
+            "presentation": { "panel": "dedicated", "clear": true }
+        },
+        {
+            "label": "format (自動修正)",
+            "type": "shell",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "./scripts/windows/format.ps1"],
+            "problemMatcher": []
+        },
+        {
+            "label": "clippy",
+            "type": "shell",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "./scripts/windows/clippy.ps1"],
+            "group": "build",
+            "problemMatcher": ["$rustc"]
+        },
+        {
+            "label": "test (cargo)",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["test", "--all-targets", "--features", "test-helpers"],
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": ["$rustc"]
+        },
+        {
+            "label": "build:ui",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["run", "build:ui"],
+            "group": "build",
+            "problemMatcher": []
+        },
+        {
+            "label": "test:ui",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["run", "test:ui"],
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "typecheck",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["run", "typecheck"],
+            "group": "build",
+            "problemMatcher": ["$tsc"]
+        },
+        {
+            "label": "lint (eslint)",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["run", "lint"],
+            "problemMatcher": ["$eslint-stylish"]
+        },
+        {
+            "label": "lint:md (markdownlint)",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["run", "lint:md"],
+            "problemMatcher": []
+        },
+        {
+            "label": "build:e2e",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["build", "--locked", "--all-targets", "--features", "test-helpers"],
+            "group": "build",
+            "problemMatcher": ["$rustc"]
+        },
+        {
+            "label": "test:e2e",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["run", "test:e2e"],
+            "dependsOn": "build:e2e",
+            "group": "test",
+            "problemMatcher": []
+        }
+    ]
+}

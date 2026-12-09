@@ -128,6 +128,6 @@ if (stale.length > 0) {
         console.error(`  ${path}`);
     }
     console.error('');
-    console.error('再生成してコミットしてください: npm run build:ui');
+    console.error('再生成してコミットしてください: pnpm run build:ui');
     process.exit(1);
 }

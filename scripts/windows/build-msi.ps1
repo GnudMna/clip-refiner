@@ -59,13 +59,14 @@ Invoke-ScriptMain {
     . (Join-Path $PSScriptRoot '..\common\verify-msi.ps1')
     . (Join-Path $PSScriptRoot '..\common\build-user-docs.ps1')
 
+    $targetDir = Get-CargoTargetDirectory -ProjectRoot $ProjectRoot
     $userDocsDir = Invoke-UserDocsBuild -ProjectRoot $ProjectRoot
-    $userDocsWxsPath = Join-Path $ProjectRoot 'target\wix\user-docs.wxs'
+    $userDocsWxsPath = Join-Path $targetDir 'wix\user-docs.wxs'
     New-UserDocsWixFragment -DocsDir $userDocsDir -OutputPath $userDocsWxsPath
     Write-Host ''
 
     $targets = Resolve-WindowsPackageTargets -Target $Target
-    $wixDir = Join-Path $ProjectRoot 'target\wix'
+    $wixDir = Join-Path $targetDir 'wix'
     $workspaceVersion = Get-WorkspaceVersion -ProjectRoot $ProjectRoot
 
     foreach ($triple in $targets) {

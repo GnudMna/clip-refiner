@@ -22,6 +22,8 @@ pub enum RefineSkipReason {
     HtmlNestingTooDeep,
     /// JSON / YAML を読み取れない、または変換できなかった
     ParseFailed(ParseFailure),
+    /// 加工結果が `MAX_CLIPBOARD_TEXT_BYTES` を超えた
+    OutputTooLarge,
 }
 
 // ======================================================================
@@ -105,6 +107,11 @@ impl RefineContext {
         if self.skip_reason.get().is_none() {
             self.skip_reason.set(Some(reason));
         }
+    }
+
+    /// 記録済みのスキップ理由を状態を変えずに返す
+    pub(crate) fn skip_reason(&self) -> Option<RefineSkipReason> {
+        self.skip_reason.get()
     }
 
     /// 記録済みのスキップ理由を取り出し、状態をクリアする

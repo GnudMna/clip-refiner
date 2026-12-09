@@ -12,17 +12,27 @@ fn test_clipboard_process_error_user_message() {
         ClipboardProcessError::NoText.user_message(),
         "クリップボードにテキストがありません"
     );
+    // 上限値を含む案内文は定数から組み立てた文字列と一致させる
     assert_eq!(
         ClipboardProcessError::TextTooLarge.user_message(),
-        "テキストが処理上限 (2 MiB) を超えているため加工しませんでした"
+        format!(
+            "テキストが処理上限 ({}) を超えているため加工しませんでした",
+            format_mib(MAX_CLIPBOARD_TEXT_BYTES)
+        )
     );
     assert_eq!(
         ClipboardProcessError::RegexTimedOut.user_message(),
-        "正規表現の実行が制限時間 (2 秒) を超えたため、元のテキストを維持しました"
+        format!(
+            "正規表現の実行が制限時間 ({} 秒) を超えたため、元のテキストを維持しました",
+            REGEX_MATCH_TIMEOUT_MS / 1000
+        )
     );
     assert_eq!(
         ClipboardProcessError::ParserInputTooLarge.user_message(),
-        "テキストがパーサー上限 (1 MiB) を超えているため加工しませんでした"
+        format!(
+            "テキストがパーサー上限 ({}) を超えているため加工しませんでした",
+            format_mib(MAX_PARSER_INPUT_BYTES)
+        )
     );
     assert_eq!(
         ClipboardProcessError::ReadFailed("detail".to_string()).user_message(),
@@ -37,21 +47,22 @@ fn test_clipboard_process_error_user_message() {
         "クリップボードに Excel の描画画像がありません"
     );
     assert!(ClipboardProcessError::ImageTooLarge.is_skip());
-    // 案内文の上限値は定数と一致させる
-    assert!(
-        ClipboardProcessError::ImageTooLarge
-            .user_message()
-            .contains(&format!("{} px", crate::consts::MAX_BASE64_IMAGE_DIMENSION))
+    let side = MAX_BASE64_IMAGE_PIXELS.isqrt();
+    assert_eq!(
+        ClipboardProcessError::ImageTooLarge.user_message(),
+        format!(
+            "画像が処理上限 ({MAX_BASE64_IMAGE_DIMENSION} px / {side}×{side} ピクセル) を超えているため変換しませんでした"
+        )
     );
     assert!(ClipboardProcessError::TextTooLarge.is_skip());
     assert!(ClipboardProcessError::RegexTimedOut.is_skip());
     assert!(ClipboardProcessError::ParserInputTooLarge.is_skip());
     assert!(ClipboardProcessError::HtmlNestingTooDeep.is_skip());
-    // 案内文の上限値は定数と一致させる
-    assert!(
-        ClipboardProcessError::HtmlNestingTooDeep
-            .user_message()
-            .contains(&format!("{} 階層", crate::consts::MAX_HTML_NESTING_DEPTH))
+    assert_eq!(
+        ClipboardProcessError::HtmlNestingTooDeep.user_message(),
+        format!(
+            "HTML の入れ子が上限 ({MAX_HTML_NESTING_DEPTH} 階層) を超えているため加工しませんでした"
+        )
     );
     assert!(!ClipboardProcessError::NoText.is_skip());
 }

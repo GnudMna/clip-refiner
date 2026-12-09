@@ -2,7 +2,7 @@
 # Script Name : format.ps1
 # Description : Windows 用のコード整形 (rustfmt / Prettier / markdownlint の自動修正)
 # Usage       : ./format.ps1
-# Requires    : PowerShell 7.0+, Node.js (npm)
+# Requires    : PowerShell 7.0+, Node.js (pnpm)
 # ========================================================================
 
 #requires -Version 7.0
@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 Invoke-ScriptMain {
     . (Join-Path $PSScriptRoot '..\common\cd-project-root.ps1')
     . (Join-Path $PSScriptRoot '..\common\cargo.ps1')
-    . (Join-Path $PSScriptRoot '..\common\npm.ps1')
+    . (Join-Path $PSScriptRoot '..\common\pnpm.ps1')
 
     Write-Host 'rustfmt によるコード整形を実行しています...'
     Write-Host ''

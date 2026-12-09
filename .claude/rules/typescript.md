@@ -14,7 +14,7 @@ WebView UI (`crates/clip-refiner/src/ui/`)・Node.js テスト・ビルドスク
 ## バンドル
 
 - `*.bundle.js` は esbuild の生成物のため直接編集しない。ソースを変えたら再生成し、同じコミットに含める (`tests/flow/ui_bundle.rs` が再生成忘れを検出する)
-- Claude Code では応答の終了時に Stop フックが、`src/ui/` に未コミットの `.ts` 変更があれば `npm run build:ui` を 1 回実行する (編集のたびには実行しない)。フックがエラーを返したらビルドエラーを直す (差し戻し後の再停止でも失敗が残る場合は、無限ループを避けるため警告だけ出して終了する)
+- Claude Code では応答の終了時に Stop フックが、`src/ui/` に未コミットの `.ts` 変更があれば `pnpm run build:ui` を 1 回実行する (編集のたびには実行しない)。フックがエラーを返したらビルドエラーを直す (差し戻し後の再停止でも失敗が残る場合は、無限ループを避けるため警告だけ出して終了する)
 - 新しいエントリや入力を足すときは `scripts/common/build-ui.ts` の `bundles` に追加する
 
 ## HTML の組み立て
@@ -31,7 +31,7 @@ WebView UI (`crates/clip-refiner/src/ui/`)・Node.js テスト・ビルドスク
 - フォルダは画面ごとに分ける (`selector/`・`settings/`)。両方で使うものは `shared/`、E2E のテスト本体は `e2e/specs/`、その補助は `e2e/support/` に置く
 - 設定ウィンドウの共有ミュータブル状態は `settings/ctx.ts` に集約し、循環 import を避ける (knip の cycles が検出する)
 - ロジックを足したら対応する `tests/flow/*_logic.rs` / `tests/ui/*_logic.ts` にテストを足す。画面操作を伴う変更は `e2e/specs/*.spec.ts` も検討する
-- `src/ui/` のカバレッジはファイルごとに下限がある (`npm run test:ui:coverage`)。DOM や WebView の IPC を扱うファイルを足したら `scripts/common/check-ui-coverage.ts` の `unmeasuredFiles` に加える
+- `src/ui/` のカバレッジはファイルごとに下限がある (`pnpm run test:ui:coverage`)。DOM や WebView の IPC を扱うファイルを足したら `scripts/common/check-ui-coverage.ts` の `unmeasuredFiles` に加える
 
 ## 型
 
@@ -57,12 +57,12 @@ WebView UI (`crates/clip-refiner/src/ui/`)・Node.js テスト・ビルドスク
 
 ## 完了前の確認
 
-UI のバンドルは Stop フックが応答の終了時に再生成するため、作業の途中で確認するときは先に `npm run build:ui` を実行してから次を確認する。
+UI のバンドルは Stop フックが応答の終了時に再生成するため、作業の途中で確認するときは先に `pnpm run build:ui` を実行してから次を確認する。
 
 ```powershell
-npm run lint
-npm run format:check
-npm run typecheck
-npm run knip
-npm run test:ui:coverage
+pnpm run lint
+pnpm run format:check
+pnpm run typecheck
+pnpm run knip
+pnpm run test:ui:coverage
 ```

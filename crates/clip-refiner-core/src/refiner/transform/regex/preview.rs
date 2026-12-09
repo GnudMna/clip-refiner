@@ -116,7 +116,8 @@ fn apply_preview_replace(sample: &str, step: &RegexStep) -> Result<String, Strin
     match run_with_match_timeout(move |cancel| {
         replace_all_cancellable(&re, &sample_owned, &replacement, cancel)
     }) {
-        Ok(result) => Ok(result),
+        Ok(Some(result)) => Ok(result),
+        Ok(None) => Err("置換結果が処理上限を超えました".to_string()),
         Err(RegexMatchTimeout) => Err(format!(
             "パターンの実行がタイムアウトしました (上限 {REGEX_MATCH_TIMEOUT_MS} ms)"
         )),

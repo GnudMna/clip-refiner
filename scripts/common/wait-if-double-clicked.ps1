@@ -1,13 +1,16 @@
 # ========================================================================
 # Script Name : wait-if-double-clicked.ps1
 # Description : エクスプローラーからのダブルクリック実行時にウィンドウを開いたままにする
-#               終了時はカレントディレクトリと環境変数を呼び出し前の状態に戻す
+#               実行中はコンソールの出力を UTF-8 にして日本語の化けを防ぐ
+#               終了時はカレントディレクトリ・環境変数・コンソールのエンコーディングを呼び出し前の状態に戻す
 # Usage       : . (Join-Path $PSScriptRoot '..\common\wait-if-double-clicked.ps1')
 #               Invoke-ScriptMain { ... }
 # Requires    : PowerShell 7.0+
 # ========================================================================
 
 #requires -Version 7.0
+
+. (Join-Path $PSScriptRoot 'console-encoding.ps1')
 
 # pwsh がスクリプトファイル実行用に起動されたか (対話セッションで .\script.ps1 した場合は false)
 function Test-StartedAsFileInvocation {
@@ -135,6 +138,7 @@ function Invoke-ScriptMain {
 
     $originalLocation = Get-Location
     $originalEnvironment = [Environment]::GetEnvironmentVariables('Process')
+    $originalEncoding = Set-Utf8ConsoleEncoding
 
     try {
         & $Body
@@ -156,6 +160,7 @@ function Invoke-ScriptMain {
     } finally {
         Set-Location -LiteralPath $originalLocation.Path
         Restore-ProcessEnvironment -Snapshot $originalEnvironment
+        Restore-ConsoleEncoding -Previous $originalEncoding
         Wait-IfDoubleClicked
     }
 

@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 
 use super::args::Args;
 use crate::config::{self, AppConfig};
+use crate::consts;
 use crate::refiner::{
     self, ClipboardProcessError, ClipboardProcessOutcome, OwnedClipboard, RefineContext, RefineMode,
 };
@@ -151,14 +152,25 @@ fn build_refinement_context(config: &AppConfig, args: &Args) -> Result<RefineCon
 }
 
 /// ワンショット実行用の加工パイプラインを解決する
+///
+/// 段数が上限を超える場合はエラーにする。常駐委譲とローカル実行で結果をそろえるため、
+/// 常駐側の検査とは別にここでも検査する
 fn resolve_oneshot_pipeline(args: &Args) -> Result<Vec<RefineMode>> {
     if args.pipeline.is_empty() {
-        args.mode
+        return args
+            .mode
             .map(|mode| vec![mode])
-            .ok_or_else(|| anyhow::anyhow!("--mode または --pipeline を指定してください"))
-    } else {
-        Ok(args.pipeline.clone())
+            .ok_or_else(|| anyhow::anyhow!("--mode または --pipeline を指定してください"));
     }
+
+    if args.pipeline.len() > consts::MAX_PIPELINE_LENGTH {
+        anyhow::bail!(
+            "--pipeline は {} 段までです ({} 段指定されています)",
+            consts::MAX_PIPELINE_LENGTH,
+            args.pipeline.len()
+        );
+    }
+    Ok(args.pipeline.clone())
 }
 
 // ======================================================================
@@ -169,6 +181,7 @@ mod tests {
     use super::super::args::{Args, sample_args_for_test};
     use super::{build_refinement_context, report_oneshot_ipc_response, resolve_oneshot_pipeline};
     use crate::config::AppConfig;
+    use crate::consts;
     use crate::ipc::{OneshotIpcResponse, OneshotIpcStatus};
     use crate::refiner::RefineMode;
 
@@ -190,6 +203,24 @@ mod tests {
         };
         let pipeline = resolve_oneshot_pipeline(&args).expect("pipeline");
         assert_eq!(pipeline, vec![RefineMode::UrlDecode, RefineMode::Trim]);
+    }
+
+    /// 上限を超える `--pipeline` はエラーにし、上限ちょうどは受け付けること
+    #[test]
+    fn resolve_oneshot_pipeline_rejects_over_limit() {
+        let args = Args {
+            pipeline: vec![RefineMode::Trim; consts::MAX_PIPELINE_LENGTH],
+            ..sample_args_for_test()
+        };
+        // 上限ちょうどは通る
+        assert!(resolve_oneshot_pipeline(&args).is_ok());
+
+        let args = Args {
+            pipeline: vec![RefineMode::Trim; consts::MAX_PIPELINE_LENGTH + 1],
+            ..sample_args_for_test()
+        };
+        // 上限超過はエラー
+        assert!(resolve_oneshot_pipeline(&args).is_err());
     }
 
     /// モード未指定時はエラーになるようにすること

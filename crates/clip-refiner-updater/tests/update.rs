@@ -58,11 +58,17 @@ fn cleanup_update_work_dir(version: &str) {
 }
 
 /// ダウンロード済みアセットの保存先を返す
-fn downloaded_archive_path(version: &str, asset_name: &str) -> PathBuf {
-    std::env::temp_dir()
+///
+/// 作業フォルダはバージョンの下にランダムな名前で作られるため、子フォルダを走査して探す
+fn downloaded_archive_path(version: &str, asset_name: &str) -> Option<PathBuf> {
+    let parent = std::env::temp_dir()
         .join("clip-refiner-update")
-        .join(version)
-        .join(asset_name)
+        .join(version);
+    fs::read_dir(parent)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path().join(asset_name))
+        .find(|path| path.exists())
 }
 
 /// テスト全体で共有するリリース署名鍵ペアを返す
@@ -292,12 +298,8 @@ fn update_flow_rejects_sha256_mismatch_on_prepare() {
     let prepared = prepare_update_for_test(&update, server.base_url(), &[trusted_key()]);
     assert_prepare_error(&prepared, "SHA-256");
 
-    let archive_path = std::env::temp_dir()
-        .join("clip-refiner-update")
-        .join(&version)
-        .join(&asset_name);
     assert!(
-        !archive_path.exists(),
+        downloaded_archive_path(&version, &asset_name).is_none(),
         "検証失敗時はダウンロードファイルを残さない"
     );
 
@@ -378,12 +380,8 @@ fn update_flow_aborts_download_when_body_exceeds_declared_size() {
     let prepared = prepare_update_for_test(&update, server.base_url(), &[trusted_key()]);
     assert_prepare_error(&prepared, "サイズ");
 
-    let archive_path = std::env::temp_dir()
-        .join("clip-refiner-update")
-        .join(&version)
-        .join(&asset_name);
     assert!(
-        !archive_path.exists(),
+        downloaded_archive_path(&version, &asset_name).is_none(),
         "打ち切り時はダウンロードファイルを残さない"
     );
 
@@ -469,13 +467,18 @@ fn update_flow_check_and_verify_msi_without_launch() {
         "想定外: {prepared:?}"
     );
 
-    let archive_path = std::env::temp_dir()
-        .join("clip-refiner-update")
-        .join(&version)
-        .join(&asset_name);
+    let archive_path = downloaded_archive_path(&version, &asset_name).expect("msi path");
     assert_eq!(fs::read(&archive_path).expect("msi bytes"), payload);
 
+    // 保持中のハンドルが、保存済み MSI の書き換えと削除を拒むこと
+    assert!(fs::write(&archive_path, b"evil").is_err());
+    assert!(fs::remove_file(&archive_path).is_err());
+    assert_eq!(fs::read(&archive_path).expect("msi bytes"), payload);
+
+    // ハンドルを手放せば作業フォルダを片付けられること
+    drop(prepared);
     cleanup_update_work_dir(&version);
+    assert!(downloaded_archive_path(&version, &asset_name).is_none());
 }
 
 /// 署名ファイルが無いときはアセットを取得せずエラーになるようにすること
@@ -490,7 +493,7 @@ fn update_flow_rejects_missing_signature() {
 
     let prepared = prepare_update_for_test(&update, server.base_url(), &[trusted_key()]);
     assert_prepare_error(&prepared, "署名の取得");
-    assert!(!downloaded_archive_path(&version, &asset_name).exists());
+    assert!(downloaded_archive_path(&version, &asset_name).is_none());
 
     cleanup_update_work_dir(&version);
 }
@@ -515,7 +518,7 @@ fn update_flow_rejects_signature_from_untrusted_key() {
 
     let prepared = prepare_update_for_test(&update, server.base_url(), &[trusted_key()]);
     assert_prepare_error(&prepared, "信頼された鍵");
-    assert!(!downloaded_archive_path(&version, &asset_name).exists());
+    assert!(downloaded_archive_path(&version, &asset_name).is_none());
 
     cleanup_update_work_dir(&version);
 }
@@ -543,7 +546,7 @@ fn update_flow_rejects_asset_replaced_with_matching_digest() {
 
     let prepared = prepare_update_for_test(&update, server.base_url(), &[trusted_key()]);
     assert_prepare_error(&prepared, "署名検証");
-    assert!(!downloaded_archive_path(&version, &asset_name).exists());
+    assert!(downloaded_archive_path(&version, &asset_name).is_none());
 
     cleanup_update_work_dir(&version);
 }
@@ -569,7 +572,7 @@ fn update_flow_rejects_signature_for_other_version() {
 
     let prepared = prepare_update_for_test(&update, server.base_url(), &[trusted_key()]);
     assert_prepare_error(&prepared, "一致しない");
-    assert!(!downloaded_archive_path(&version, &asset_name).exists());
+    assert!(downloaded_archive_path(&version, &asset_name).is_none());
 
     cleanup_update_work_dir(&version);
 }
@@ -593,7 +596,7 @@ fn update_flow_rejects_when_no_trusted_key() {
 
     let prepared = prepare_update_for_test(&update, server.base_url(), &[]);
     assert_prepare_error(&prepared, "公開鍵");
-    assert!(!downloaded_archive_path(&version, &asset_name).exists());
+    assert!(downloaded_archive_path(&version, &asset_name).is_none());
 
     cleanup_update_work_dir(&version);
 }

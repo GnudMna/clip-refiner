@@ -12,6 +12,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'assert.ps1')
+. (Join-Path $PSScriptRoot 'windows-target.ps1')
 
 $script:CargoTestFeatures = 'test-helpers'
 
@@ -126,6 +127,20 @@ function Invoke-CargoTest {
     if ($IncludeDocTests) {
         Invoke-CargoDocTest
     }
+}
+
+# 実機のグローバルホットキーを登録する `#[ignore]` 付きテストを実行する
+#
+# 常駐中の ClipRefiner や他アプリが同じキーを使っていると失敗するため、通常のテストには含めない。
+# リリース前に release.ps1 が呼び、`FakeRegistrar` と実際の OS 登録の挙動のずれを検出する
+function Invoke-CargoIgnoredTest {
+    [CmdletBinding()]
+    param()
+
+    Invoke-CargoWithLinkRetry -CommandLabel 'cargo test -- --ignored' -CargoArgs @(
+        'test', '--locked', '-p', 'clip-refiner', '--lib', '--features', $script:CargoTestFeatures,
+        '--', '--ignored'
+    )
 }
 
 # doctests を実行する
@@ -266,12 +281,7 @@ function Invoke-CargoLlvmCov {
     Invoke-CargoWithLinkRetry -CargoArgs $llvmCovArgs -CommandLabel 'cargo llvm-cov'
 
     if ($Open -or $Html) {
-        $targetRoot = if ($env:CARGO_TARGET_DIR) {
-            $env:CARGO_TARGET_DIR
-        }
-        else {
-            Join-Path (Get-Location) 'target'
-        }
+        $targetRoot = Get-CargoTargetDirectory -ProjectRoot (Get-Location).Path
         $reportPath = Join-Path $targetRoot 'llvm-cov\html\index.html'
         if (Test-Path -LiteralPath $reportPath) {
             Write-Host "HTML レポート: $reportPath"

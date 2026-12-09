@@ -80,7 +80,7 @@ pub(crate) fn embed_selector_assets(html: &str) -> String {
 
 /// クイックセレクター用 HTML 内のアセットをインライン展開し、CSP を適用する
 ///
-/// JS は `npm run build:ui` で生成した `quick_selector.bundle.js` を埋め込み、
+/// JS は `pnpm run build:ui` で生成した `quick_selector.bundle.js` を埋め込み、
 /// そのハッシュだけを `script-src` で許可する
 pub(crate) fn embed_quick_selector_assets(html: &str) -> String {
     let js = include_str!("../../ui/selector/quick_selector.bundle.js");
@@ -90,7 +90,7 @@ pub(crate) fn embed_quick_selector_assets(html: &str) -> String {
 
 /// 登録クリップセレクター用 HTML 内のアセットをインライン展開し、CSP を適用する
 ///
-/// JS は `npm run build:ui` で生成した `clip_selector.bundle.js` を埋め込み、
+/// JS は `pnpm run build:ui` で生成した `clip_selector.bundle.js` を埋め込み、
 /// そのハッシュだけを `script-src` で許可する
 pub(crate) fn embed_clip_selector_assets(html: &str) -> String {
     let clip_css = include_str!("../../ui/selector/clip_selector.css");
@@ -544,9 +544,6 @@ mod tests {
     /// 全 `WebView` が同じ共有データディレクトリ名を使うこと
     #[test]
     fn webview_data_dir_name_is_shared() {
-        if crate::tray::e2e::cdp_port().is_some() {
-            return;
-        }
         assert_eq!(
             webview_data_dir_name(),
             format!("{}-WebView2", consts::APP_NAME)

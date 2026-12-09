@@ -242,13 +242,10 @@ impl EncryptedHistoryStore {
     ///
     /// # Returns
     /// * `Option<SecretString>` - 末尾エントリ。空の場合や復号失敗時は `None`
+    ///   (復号失敗時はエントリを残す)
     pub fn pop_back(&mut self) -> Option<SecretString> {
-        let entry = self.entries.pop()?;
-        self.decrypt_entry(&entry)
-            .inspect_err(|e| {
-                crate::log_error!("{e}");
-            })
-            .ok()
+        let index = self.entries.len().checked_sub(1)?;
+        self.discharge_at(index)
     }
 
     /// 履歴をすべて削除する
@@ -487,6 +484,24 @@ mod tests {
             store.entry_at(1).as_ref().map(|s| s.as_str()),
             Some("second")
         );
+    }
+
+    /// 復号に失敗した場合は末尾エントリを残すこと
+    #[test]
+    fn pop_back_keeps_entry_on_decrypt_failure() {
+        let mut store = EncryptedHistoryStore::new().expect("テスト用履歴ストアの生成に失敗");
+        store.enqueue("first", 10);
+        store.enqueue("second", 10);
+
+        // 末尾の暗号文を破損させる
+        if let Some(entry) = store.entries.last_mut() {
+            for byte in &mut entry.ciphertext {
+                *byte ^= 0xFF;
+            }
+        }
+
+        assert!(store.pop_back().is_none());
+        assert_eq!(store.len(), 2);
     }
 
     /// 復号エラーの `Display` が接頭辞付きになるようにすること

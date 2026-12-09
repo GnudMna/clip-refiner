@@ -2,7 +2,7 @@
 //!
 //! Rust の実際の型から JSON を作り、TypeScript のソースへ埋め込んで `tsc` で型検査する
 //! Rust → JS は `window.*` の呼び出し引数として、JS → Rust は `satisfies` と Rust 側のパースの両方で検証する
-//! (Node.js と `npm ci` 済みの TypeScript が必要。無い場合の扱いは `run_typescript_check` に従う)
+//! (Node.js と `pnpm install --frozen-lockfile` 済みの TypeScript が必要。無い場合の扱いは `run_typescript_check` に従う)
 
 use std::fs;
 use std::path::PathBuf;

@@ -34,9 +34,9 @@ fn default_hotkey_bindings_parse() {
     }
 }
 
-/// テスト専用の `Alt+Ctrl+Shift` 系割り当てでグローバルホットキー登録が成功すること
+/// テスト用のホットキー割り当てがインメモリの登録先へ重複なく登録できること
 #[test]
-fn test_hotkey_bindings_register_with_os() {
+fn test_hotkey_bindings_register_in_memory() {
     assert_test_hotkeys_register();
 }
 

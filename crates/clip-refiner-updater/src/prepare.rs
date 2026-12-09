@@ -2,8 +2,10 @@
 //!
 //! インストール先には触れない。ここで失敗・中断しても、動作中のアプリに影響しない
 
+use std::collections::hash_map::RandomState;
 use std::fs::{self, File};
-use std::io;
+use std::hash::{BuildHasher, Hasher};
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
 use zip::ZipArchive;
@@ -12,9 +14,19 @@ use super::error::UpdateError;
 use super::signature::{
     download_signature, embedded_signing_keys, signature_asset_name, verify_file_signature,
 };
-use super::types::{AvailableUpdate, PreparedPackage};
-use super::verify::{download_and_verify, validate_asset_name};
+use super::types::{AvailableUpdate, FileLock, PreparedPackage};
+use super::verify::{download_and_verify, open_locked_and_verify, validate_asset_name};
 use super::{GITHUB_BASE_URL, RELEASE_OWNER, RELEASE_REPO, UPDATE_WORK_DIR_NAME};
+
+// ======================================================================
+// 定数
+// ======================================================================
+/// ZIP のエントリ数の上限
+const MAX_ZIP_ENTRIES: usize = 10_000;
+/// ZIP の展開後の合計サイズの上限 (1 GiB)
+///
+/// ポータブル ZIP の想定サイズを大きく上回る展開でディスクを圧迫しないための上限
+const MAX_ZIP_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
 
 // ======================================================================
 // パブリック関数
@@ -64,9 +76,9 @@ pub(crate) fn prepare_update_at(
     let work_dir = update_work_dir(&update.latest_version)?;
 
     let archive_path = work_dir.join(&update.asset_name);
-    download_verified_asset(update, base_url, &archive_path, trusted_keys, on_progress)?;
+    let lock = download_verified_asset(update, base_url, &archive_path, trusted_keys, on_progress)?;
 
-    open_verified_asset(update, &archive_path, &work_dir)
+    open_verified_asset(update, &archive_path, &work_dir, lock)
 }
 
 /// ダウンロードと展開に使った作業フォルダを削除する
@@ -87,7 +99,9 @@ pub(crate) fn remove_work_dir(version: &str) {
 /// アセットと署名をダウンロードし、サイズ・SHA-256・署名を検証する
 ///
 /// 署名は小さいため先に取得し、欠落時はアセット本体をダウンロードしない
-/// 署名検証に失敗した場合は保存済みアセットを削除する
+/// 検証後の差し替えを防ぐため、保存後は書き込み・削除を禁止して開き直し、
+/// そのハンドルの内容でサイズ・SHA-256・署名を検証する
+/// 検証に失敗した場合は保存済みアセットを削除する
 ///
 /// # Arguments
 /// * `update` - 確認済みの更新アセット情報
@@ -97,14 +111,14 @@ pub(crate) fn remove_work_dir(version: &str) {
 /// * `on_progress` - 受信済みバイト数の通知先
 ///
 /// # Returns
-/// * `Result<(), UpdateError>` - すべての検証に成功した場合は `Ok(())`
+/// * `Result<FileLock, UpdateError>` - すべての検証に成功した場合は、保持し続けるハンドル
 fn download_verified_asset(
     update: &AvailableUpdate,
     base_url: &str,
     archive_path: &Path,
     trusted_keys: &[&str],
     on_progress: &mut dyn FnMut(u64),
-) -> Result<(), UpdateError> {
+) -> Result<FileLock, UpdateError> {
     if trusted_keys.is_empty() {
         tracing::warn!("更新署名の公開鍵がビルドに埋め込まれていない");
         return Err(UpdateError::SignatureKeyMissing);
@@ -126,13 +140,22 @@ fn download_verified_asset(
         on_progress,
     )?;
 
-    let verified = verify_file_signature(
-        archive_path,
-        &signature,
-        &update.latest_version,
-        &update.asset_name,
-        trusted_keys,
-    );
+    let verified =
+        open_locked_and_verify(archive_path, update.size, &update.sha256).and_then(|mut file| {
+            verify_file_signature(
+                &mut file,
+                &signature,
+                &update.latest_version,
+                &update.asset_name,
+                trusted_keys,
+            )?;
+            // 署名の検証で読み進めたため、後続の読み取りに備えて巻き戻す
+            file.rewind().map_err(|err| {
+                tracing::warn!("更新ファイルの巻き戻しに失敗: {err}");
+                UpdateError::SaveFailed
+            })?;
+            Ok(FileLock::new(file))
+        });
     if verified.is_err() {
         let _ = fs::remove_file(archive_path);
     }
@@ -141,11 +164,12 @@ fn download_verified_asset(
 
 /// 検証済みアセットを種類に応じてインストールできる状態にする
 ///
-/// MSI はそのまま使い、ポータブル ZIP は展開する
+/// MSI は `lock` を持たせてそのまま使い、ポータブル ZIP は展開する
 fn open_verified_asset(
     update: &AvailableUpdate,
     archive_path: &Path,
     work_dir: &Path,
+    lock: FileLock,
 ) -> Result<PreparedPackage, UpdateError> {
     if Path::new(&update.asset_name)
         .extension()
@@ -153,6 +177,7 @@ fn open_verified_asset(
     {
         return Ok(PreparedPackage::Msi {
             path: archive_path.to_path_buf(),
+            lock,
         });
     }
 
@@ -186,21 +211,34 @@ pub(crate) fn asset_download_url(base_url: &str, tag: &str, asset_name: &str) ->
 // ======================================================================
 // プライベート関数
 // ======================================================================
-/// 更新先のバージョンに対応する作業ディレクトリのパスを返す
+/// 更新先のバージョンに対応する作業ディレクトリ (推測されない名前の子を束ねる親) のパスを返す
 fn work_dir_path(version: &str) -> PathBuf {
     std::env::temp_dir()
         .join(UPDATE_WORK_DIR_NAME)
         .join(version)
 }
 
-/// 更新作業用ディレクトリを用意する
+/// 更新作業用ディレクトリを、推測されにくいランダムな名前で新規に作る
+///
+/// 既存のフォルダは使い回さない。事前に同名で作られた場所へ保存してしまうのを避ける
 fn update_work_dir(version: &str) -> Result<PathBuf, UpdateError> {
-    let base = work_dir_path(version);
-    fs::create_dir_all(&base).map_err(|err| {
+    let parent = work_dir_path(version);
+    fs::create_dir_all(&parent).map_err(|err| {
         tracing::warn!("更新作業ディレクトリの作成に失敗: {err}");
         UpdateError::WorkDirCreate
     })?;
-    Ok(base)
+    let dir = parent.join(random_dir_name());
+    fs::create_dir(&dir).map_err(|err| {
+        tracing::warn!("更新作業ディレクトリの作成に失敗: {err}");
+        UpdateError::WorkDirCreate
+    })?;
+    Ok(dir)
+}
+
+/// OS が種を与えた乱数から、128 ビットの 16 進文字列を作る
+fn random_dir_name() -> String {
+    let random = || RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", random(), random())
 }
 
 /// ポータブル ZIP を展開し、配布物のルートを返す
@@ -217,7 +255,13 @@ fn extract_portable_zip(zip_path: &Path, work_dir: &Path) -> Result<PathBuf, Upd
         UpdateError::ExtractDirCreate
     })?;
 
-    extract_zip_archive(zip_path, &extract_dir)?;
+    // 途中で失敗した場合に未完成の展開物を残さない
+    if let Err(err) = extract_zip_archive(zip_path, &extract_dir) {
+        if let Err(remove_err) = fs::remove_dir_all(&extract_dir) {
+            tracing::warn!("中断した展開ディレクトリの削除に失敗: {remove_err}");
+        }
+        return Err(err);
+    }
 
     Ok(find_portable_root(&extract_dir).unwrap_or(extract_dir))
 }
@@ -233,6 +277,13 @@ fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), UpdateErr
         UpdateError::ZipInvalid
     })?;
 
+    if archive.len() > MAX_ZIP_ENTRIES {
+        tracing::warn!("ZIP のエントリ数が上限を超過: {}", archive.len());
+        return Err(UpdateError::ZipInvalid);
+    }
+
+    // 宣言サイズは偽れるため、実際に書き込んだ量でも上限を守る
+    let mut remaining = MAX_ZIP_EXTRACTED_BYTES;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|err| {
             tracing::warn!("ZIP エントリ取得失敗: {err}");
@@ -240,10 +291,10 @@ fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), UpdateErr
         })?;
         let Some(enclosed) = entry.enclosed_name() else {
             tracing::warn!(
-                "不正な ZIP エントリ名をスキップ: {}",
+                "不正な ZIP エントリ名を拒否: {}",
                 String::from_utf8_lossy(entry.name_raw())
             );
-            continue;
+            return Err(UpdateError::ZipInvalid);
         };
         let out_path = dest_dir.join(enclosed);
 
@@ -266,10 +317,16 @@ fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), UpdateErr
             tracing::warn!("ZIP 出力ファイル作成失敗: {err}");
             UpdateError::ZipExtract
         })?;
-        io::copy(&mut entry, &mut out_file).map_err(|err| {
-            tracing::warn!("ZIP 展開書き込み失敗: {err}");
-            UpdateError::ZipExtract
-        })?;
+        let written =
+            io::copy(&mut (&mut entry).take(remaining + 1), &mut out_file).map_err(|err| {
+                tracing::warn!("ZIP 展開書き込み失敗: {err}");
+                UpdateError::ZipExtract
+            })?;
+        if written > remaining {
+            tracing::warn!("ZIP の展開後サイズが上限を超過: max={MAX_ZIP_EXTRACTED_BYTES}");
+            return Err(UpdateError::ZipInvalid);
+        }
+        remaining -= written;
     }
 
     Ok(())
@@ -302,6 +359,7 @@ fn find_portable_root(extract_dir: &Path) -> Option<PathBuf> {
 mod tests {
     use std::io::Write;
 
+    use sha2::{Digest, Sha256};
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
 
@@ -348,9 +406,9 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// Zip Slip なエントリを展開先外へ書かないようにすること
+    /// Zip Slip なエントリを含む ZIP を、展開先外へ書かずに拒否すること
     #[test]
-    fn extract_zip_archive_skips_zip_slip_entries() {
+    fn extract_zip_archive_rejects_zip_slip_entries() {
         let root = std::env::temp_dir().join(format!(
             "clip-refiner-update-test-slip-{}",
             std::process::id()
@@ -377,10 +435,122 @@ mod tests {
             writer.finish().expect("finish zip");
         }
 
-        extract_zip_archive(&zip_path, &dest).expect("extract");
-        assert!(dest.join("safe.txt").is_file());
+        assert_eq!(
+            extract_zip_archive(&zip_path, &dest),
+            Err(UpdateError::ZipInvalid)
+        );
         assert!(!root.join("evil.txt").exists());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// エントリ数が上限を超える ZIP を拒否すること
+    #[test]
+    fn extract_zip_archive_rejects_too_many_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "clip-refiner-update-test-many-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("temp dir");
+        let zip_path = root.join("many.zip");
+        let dest = root.join("out");
+
+        {
+            let file = File::create(&zip_path).expect("zip create");
+            let mut writer = ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            for i in 0..=MAX_ZIP_ENTRIES {
+                writer
+                    .start_file(format!("f{i}.txt"), options)
+                    .expect("start file");
+            }
+            writer.finish().expect("finish zip");
+        }
+
+        assert_eq!(
+            extract_zip_archive(&zip_path, &dest),
+            Err(UpdateError::ZipInvalid)
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 展開が途中で失敗した場合に、展開済みファイルを残さないこと
+    #[test]
+    fn extract_portable_zip_removes_partial_output_on_failure() {
+        let root = std::env::temp_dir().join(format!(
+            "clip-refiner-update-test-partial-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("temp dir");
+        let zip_path = root.join("partial.zip");
+
+        {
+            let file = File::create(&zip_path).expect("zip create");
+            let mut writer = ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            // 先に正常なエントリを展開させ、後続の不正エントリで失敗させる
+            writer
+                .start_file("safe.txt", options)
+                .expect("start safe file");
+            writer.write_all(b"safe").expect("write");
+            writer
+                .start_file("../evil.txt", options)
+                .expect("start slip file");
+            writer.write_all(b"evil").expect("write");
+            writer.finish().expect("finish zip");
+        }
+
+        assert_eq!(
+            extract_portable_zip(&zip_path, &root),
+            Err(UpdateError::ZipInvalid)
+        );
+        assert!(!root.join("extracted").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 作業フォルダがバージョンごとの親の直下に、毎回異なる名前で作られること
+    #[test]
+    fn update_work_dir_uses_random_name() {
+        let version = format!("99.{}.7", std::process::id());
+        let first = update_work_dir(&version).expect("first");
+        let second = update_work_dir(&version).expect("second");
+
+        assert_ne!(first, second);
+        assert_eq!(first.parent(), Some(work_dir_path(&version).as_path()));
+        assert!(first.is_dir() && second.is_dir());
+
+        remove_work_dir(&version);
+        assert!(!work_dir_path(&version).exists());
+    }
+
+    /// 保存後に占有したファイルを、別のハンドルから書き換え・削除できないこと
+    #[test]
+    fn locked_file_rejects_tampering() {
+        let root = std::env::temp_dir().join(format!(
+            "clip-refiner-update-test-lock-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("temp dir");
+        let path = root.join("a.msi");
+        fs::write(&path, b"payload").expect("write");
+        let digest = Sha256::digest(b"payload")
+            .iter()
+            .fold(String::new(), |acc, b| format!("{acc}{b:02x}"));
+
+        let file = open_locked_and_verify(&path, 7, &digest).expect("lock");
+        assert!(fs::write(&path, b"evil").is_err());
+        assert!(fs::remove_file(&path).is_err());
+        assert_eq!(fs::read(&path).expect("read"), b"payload");
+
+        drop(file);
+        assert!(fs::remove_file(&path).is_ok());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -445,8 +615,10 @@ mod tests {
         let update = sample_update("clip-refiner-0.14.3-x86_64.msi");
         let path = PathBuf::from("unused.msi");
 
-        let package = open_verified_asset(&update, &path, Path::new("unused-work"));
-        assert_eq!(package, Ok(PreparedPackage::Msi { path }));
+        let lock = FileLock::detached();
+
+        let package = open_verified_asset(&update, &path, Path::new("unused-work"), lock.clone());
+        assert_eq!(package, Ok(PreparedPackage::Msi { path, lock }));
     }
 
     /// 非 MSI・非ポータブル ZIP は未対応アセットとして失敗すること
@@ -454,7 +626,12 @@ mod tests {
     fn open_verified_asset_rejects_unsupported_name() {
         let update = sample_update("clip-refiner-0.14.3.zip");
 
-        let result = open_verified_asset(&update, Path::new("unused.zip"), Path::new("unused"));
+        let result = open_verified_asset(
+            &update,
+            Path::new("unused.zip"),
+            Path::new("unused"),
+            FileLock::detached(),
+        );
         assert_eq!(
             result,
             Err(UpdateError::UnsupportedAsset {
@@ -487,7 +664,7 @@ mod tests {
         }
 
         let update = sample_update("clip-refiner-0.14.3-portable.zip");
-        match open_verified_asset(&update, &zip_path, &root) {
+        match open_verified_asset(&update, &zip_path, &root, FileLock::detached()) {
             Ok(PreparedPackage::Portable { source_dir }) => {
                 assert!(source_dir.join("PORTABLE.txt").is_file());
             }

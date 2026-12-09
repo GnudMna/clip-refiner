@@ -52,7 +52,7 @@ fn ipc_log_preview(msg: &str) -> String {
 
 /// 設定ウィンドウ用 JavaScript バンドルを返す
 ///
-/// ソースは `src/ui/settings/**/*.ts`。`npm run build:ui` (esbuild) で
+/// ソースは `src/ui/settings/**/*.ts`。`pnpm run build:ui` (esbuild) で
 /// `settings.bundle.js` を生成し、ここへ埋め込む。`cargo build` 単体では Node を要求しない
 pub(super) fn assemble_settings_js() -> String {
     include_str!("../../../ui/settings/settings.bundle.js").to_string()

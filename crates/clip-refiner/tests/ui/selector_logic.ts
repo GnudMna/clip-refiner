@@ -118,6 +118,7 @@ function at<T>(list: readonly T[], index: number): T {
 /** HTML 特殊文字をエスケープできること */
 test('escape_html', () => {
     assert.equal(SelectorCommon.escapeHtml('<b>&"'), '&lt;b&gt;&amp;&quot;');
+    assert.equal(SelectorCommon.escapeHtml("a'b"), 'a&#39;b');
 });
 
 /** 検索クエリを正規化できること */

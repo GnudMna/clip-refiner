@@ -63,7 +63,6 @@ mod tests {
         let selectors = SelectorUi::new(&state.proxy, Arc::clone(&clipboard_worker));
         let settings = SettingsWindow::new_shell(state.proxy.clone(), Arc::clone(&state));
 
-        // 他テスト (Alt+Ctrl+Shift+F* / 英字) と衝突しないキー
         let hotkeys = HotkeySettings {
             quick_selector: "Ctrl+Alt+Shift+1".to_string(),
             notification: "Ctrl+Alt+Shift+2".to_string(),
@@ -77,9 +76,7 @@ mod tests {
             continuous_record_paste: "Ctrl+Alt+Shift+0".to_string(),
             favorite_mode_slots: Vec::new(),
         };
-        let mut hotkey_handler = HotkeyHandler::new(&hotkeys, &[])
-            .expect("テスト用ホットキーの登録に失敗")
-            .0;
+        let mut hotkey_handler = HotkeyHandler::new_in_memory(&hotkeys).0;
         let mut last_quick_selector_show = Instant::now();
         let mut last_clip_selector_show = Instant::now();
         let mut control_flow = ControlFlow::Wait;

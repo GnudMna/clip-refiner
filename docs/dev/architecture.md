@@ -69,7 +69,7 @@ clip-refiner/
 ├── keys/
 │   └── update-signing/  # 更新署名の minisign 公開鍵 (`*.pub`。`clip-refiner-updater` の build.rs が埋め込む)
 ├── scripts/
-│   ├── common/          # 実装ヘルパー (cargo / npm / build-ui.ts / wix / MSI 検証など)
+│   ├── common/          # 実装ヘルパー (cargo / pnpm / build-ui.ts / wix / MSI 検証など)
 │   ├── git/hooks/       # Git フック (pre-commit / pre-push)
 │   ├── types/           # 型定義を同梱しない npm パッケージの宣言
 │   ├── templates/       # THIRD_PARTY_NOTICES のテンプレートと、末尾に追記する同梱ドキュメント素材の表示
@@ -107,12 +107,12 @@ OS 連携と IPC の置き場所は次のとおり。
 | `selector/quick_selector.ts` / `selector/clip_selector.ts` / `settings/main.ts` | esbuild のエントリ。初期化・DOM 操作・IPC 受信・キーボードイベント |
 | `*_logic.ts`・`selector/selector_common.ts`・`shared/html_escape.ts` など DOM 非依存のモジュール | 一覧組み立て・検索正規化・パッチ組み立て・再描画判定などの純粋ロジック (ESM)。Node.js 上の統合テスト (`tests/flow/*_logic.rs`) からも `import` で読み込んで検証する。`window` / `document` などの値としての参照は ESLint (`no-restricted-globals`) で禁止している |
 | その他の `*.ts` | DOM を扱う描画・入力イベント・IPC 送信 |
-| `*.bundle.js` | esbuild 生成 IIFE (編集禁止。`npm run build:ui` で再生成) |
+| `*.bundle.js` | esbuild 生成 IIFE (編集禁止。`pnpm run build:ui` で再生成) |
 | `*.html` / `*.css` | シェル HTML とスタイル |
 
-設定ウィンドウの共有ミュータブル状態は `settings/ctx.ts` に置き、描画関数の相互参照もここに集約して循環 import を避ける (`npm run knip` が循環を検出する。制限値は `settings/limits.ts`、正規表現の検証は `settings/regex/regex_validation.ts` に分けて依存を一方向に保つ)。`settings/css/*.css` は `tray/settings/window/assets.rs` が `base` → `layout` → `fields` → `regex` → `controls` → `lists` の順に連結して埋め込む (カスケード順のため並びを変えない)。
+設定ウィンドウの共有ミュータブル状態は `settings/ctx.ts` に置き、描画関数の相互参照もここに集約して循環 import を避ける (`pnpm run knip` が循環を検出する。制限値は `settings/limits.ts`、正規表現の検証は `settings/regex/regex_validation.ts` に分けて依存を一方向に保つ)。`settings/css/*.css` は `tray/settings/window/assets.rs` が `base` → `layout` → `fields` → `regex` → `controls` → `lists` の順に連結して埋め込む (カスケード順のため並びを変えない)。
 
-型は TypeScript の型注釈で書き、`npm run typecheck` (`tsc`。`src/ui/tsconfig.json`) が検証する。Rust と受け渡す JSON (設定スナップショット・パッチ・IPC メッセージ・`window` に公開する関数) の型は `ipc.ts` に宣言する (型チェック専用でバンドルには含めない)。Rust の serde 型と JSON の形がずれないよう、Rust 側 (`tray/settings/snapshot.rs`・`model.rs`・`ipc/message.rs` など) を変えたら `ipc.ts` も合わせる。ずれは `tray/settings/webview_contract_tests.rs` が `cargo test` で検出する。シェル HTML に必ずある要素は `shared/dom.ts` の `requiredById` で取得し、設定ウィンドウの描画・イベントは `settings/ctx.ts` の `loadedState` で読み込み済みのスナップショットを参照する (どちらも見つからなければ例外にする)。
+型は TypeScript の型注釈で書き、`pnpm run typecheck` (`tsc`。`src/ui/tsconfig.json`) が検証する。Rust と受け渡す JSON (設定スナップショット・パッチ・IPC メッセージ・`window` に公開する関数) の型は `ipc.ts` に宣言する (型チェック専用でバンドルには含めない)。Rust の serde 型と JSON の形がずれないよう、Rust 側 (`tray/settings/snapshot.rs`・`model.rs`・`ipc/message.rs` など) を変えたら `ipc.ts` も合わせる。ずれは `tray/settings/webview_contract_tests.rs` が `cargo test` で検出する。シェル HTML に必ずある要素は `shared/dom.ts` の `requiredById` で取得し、設定ウィンドウの描画・イベントは `settings/ctx.ts` の `loadedState` で読み込み済みのスナップショットを参照する (どちらも見つからなければ例外にする)。
 
 `innerHTML` へ代入してよいのは `escapeHtml` / `highlightText` と、信頼済み HTML を組み立てる関数の戻り値だけとする。許可する関数は `eslint.config.ts` の `no-unsanitized` 設定に列挙し、それ以外の代入は ESLint が拒否する。
 
@@ -211,11 +211,11 @@ Rust 側 (`tray/selector/`) は CSS とバンドル JS をインライン展開�
 
 ### スクリプト構成
 
-`scripts/windows/` は開発者が直接実行するエントリポイント。実処理は `scripts/common/` のヘルパーに集約する (PowerShell はドットソース、Node は `npm run` から呼ぶ)。`scripts/common/` には cargo / npm / cargo-fuzz / WiX のラッパー、UI バンドル (`build-ui.ts`)、UI のカバレッジの下限の検証 (`check-ui-coverage.ts`)、markdownlint のカスタムルール、ターゲット解決と MSI 検証、リリース補助 (バージョン更新・更新署名・`THIRD_PARTY_NOTICES` 生成・利用者向けドキュメントの mdBook ビルドと WiX 断片生成)、共通処理 (終了コード検証・ルートへの移動など) を置く。各ファイルの役割は先頭のコメントに書く。エントリポイントは本体を `Invoke-ScriptMain` (`wait-if-double-clicked.ps1`) で実行し、本体が変えたカレントディレクトリと環境変数を終了時に呼び出し前へ戻す。
+`scripts/windows/` は開発者が直接実行するエントリポイント。実処理は `scripts/common/` のヘルパーに集約する (PowerShell はドットソース、Node は `pnpm run` から呼ぶ)。`scripts/common/` には cargo / pnpm / cargo-fuzz / WiX のラッパー、UI バンドル (`build-ui.ts`)、UI のカバレッジの下限の検証 (`check-ui-coverage.ts`)、markdownlint のカスタムルール、ターゲット解決と MSI 検証、リリース補助 (バージョン更新・更新署名・`THIRD_PARTY_NOTICES` 生成・利用者向けドキュメントの mdBook ビルドと WiX 断片生成)、共通処理 (終了コード検証・ルートへの移動など) を置く。各ファイルの役割は先頭のコメントに書く。エントリポイントは本体を `Invoke-ScriptMain` (`wait-if-double-clicked.ps1`) で実行し、実行中はコンソールの出力を UTF-8 に揃えて (`console-encoding.ps1`。外部コマンドの日本語出力の化け対策)、本体が変えたカレントディレクトリ・環境変数・エンコーディングを終了時に呼び出し前へ戻す。
 
 | `scripts/windows/` | 役割 |
 | :--- | :--- |
-| `check.ps1` | 品質チェック一式 (`-Coverage` でカバレッジ付きテストに切替可) |
+| `check.ps1` | 品質チェック一式 (`-Coverage` でカバレッジ付きテストに切替可、`-Quick` で変更に関係するレーンだけ実行) |
 | `format.ps1` | rustfmt + Prettier 整形、markdownlint の自動修正 |
 | `test.ps1` / `clippy.ps1` / `coverage.ps1` | 個別の Cargo コマンド (カバレッジは `cargo-llvm-cov`) |
 | `fuzz.ps1` | パーサ系変換のファジング (`cargo-fuzz`。`check.ps1` には含めない) |
@@ -298,7 +298,7 @@ flowchart TB
 | **Hotkey Listener** (`tray/hotkey/`) | 専用 | `global-hotkey` のイベントをブロッキング受信し、`EventLoopProxy` 経由で `HotkeyEvent::Received` をメインスレッドへ送る。受信待ちの上限 (`HOTKEY_RECV_TIMEOUT`、500ms) は停止フラグを確認する間隔で、イベントは届いた時点で受け取る (応答性に影響しない)。連続記録貼り付け (`Alt+Shift+X`) もここで受信し、メインスレッドの `HotkeyHandler` が `PasteContinuousRecordFront` をワーカーへ送る |
 | **Paste helper** (`tray/paste_watcher/`) | (ヘルパー) | キュー先頭のクリップボード書き込みロジックと `Ctrl+V` の `SendInput`。専用スレッドは持たない |
 | **Clipboard Listener** (`tray/worker/clipboard_listener.rs`) | 専用 | メッセージ専用ウィンドウで `AddClipboardFormatListener` を登録し、`WM_CLIPBOARDUPDATE` を `ClipboardCommand::ClipboardChanged` としてワーカーへ送る。連打は未処理フラグで束ねる。初期化失敗時はワーカーがシーケンストークンの短周期 peek にフォールバックする |
-| **Config Watcher** (`tray/worker/config_watcher.rs`) | 専用 | 設定ディレクトリを `FindFirstChangeNotification` で監視し、`ConfigFileChanged` でワーカーを起床する。変更の有無は `config_sync` の本文指紋 (BLAKE3) で判定する。初期化失敗時は約 2 秒ごとの指紋確認にフォールバックする |
+| **Config Watcher** (`tray/worker/config_watcher.rs`) | 専用 | 設定ディレクトリを `FindFirstChangeNotification` で監視し、`ConfigFileChanged` でワーカーを起床する。変更の有無は `config_sync` の本文指紋 (BLAKE3) で判定する。待機は停止イベントと変更通知の `WaitForMultipleObjects` で、変更が無い間は起床しない。監視中もワーカーが約 30 秒ごとに指紋を確かめる (通知の取りこぼし対策)。監視が途中で失敗したら 0.5 秒から最大 30 秒まで間隔を倍にしながら再開を試み、5 回続けて失敗すると利用者へ通知する。初期化失敗時は約 2 秒ごとの指紋確認にフォールバックする |
 | **Oneshot IPC Server** (`ipc/`) | 専用 (+ 接続ごとの一時スレッド) | 名前付きパイプでワンショット要求を受け、`ProcessOneshotPipeline` をワーカーへ委譲する。待受スレッドは接続を一時スレッドへ渡して次インスタンスの待受を続け、同時処理を `MAX_ACTIVE_CONNECTIONS` (4) に制限する (上限中は枠が空くまで次の接続を保留)。要求 1 行の読み取りは `REQUEST_READ_TIMEOUT` (5 秒) で打ち切り、overlapped I/O の完了をイベントで待つ (到着時は即座に読み、期限で `CancelIoEx` する) ため、要求を送らない接続が枠を占有し続けない。手持ちインスタンスが無いときだけ `FILE_FLAG_FIRST_PIPE_INSTANCE` で作成し、名前の先取りを避ける。パイプ名は `ONESHOT_IPC_PIPE_NAME` + `.<セッション ID>` で、CLI は `GetNamedPipeServerSessionId` で作成元が同じセッションか確かめる。待受スレッドの起動に失敗しても常駐は監視を続けたまま通知する。DACL などの保護は [ワンショット IPC](../user/security.md#ワンショット-ipc) を参照 |
 | **Clipboard Worker** (`tray/worker/`) | 専用 | すべてのクリップボード読み書き (`OwnedClipboard`)、監視ループ、設定ファイルの外部変更検知。`recv_timeout` でコマンド受信と監視チックを交互に処理。Event / 連続記録かつリスナ稼働時は `ClipboardChanged` / `ConfigFileChanged` で起床する。Polling は次の `interval_ms` まで眠り、監視世代 (`bump_monitor_generation`) と監視周期の変更は `WorkerState::wake` が送る `Wake` で起床する。再起動・破棄時は `Shutdown` 後にリスナ・設定監視とワーカーを join してから戻る |
 | **Image File Host** (`clip-refiner-core` の `native/clipboard_file`) | 専用 (STA) | 画像を仮想ファイルとして載せ、貼り付け先からの要求に応じる。ワーカーの `OwnedClipboard` が最初の書き込みで起動し、破棄時に join する |

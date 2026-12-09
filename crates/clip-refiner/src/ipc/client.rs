@@ -2,13 +2,13 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Write};
-use std::os::windows::io::AsRawHandle;
+use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(any(test, feature = "test-helpers"))]
+use std::time::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Pipes::PeekNamedPipe;
 #[cfg(any(test, feature = "test-helpers"))]
 use windows::Win32::System::Pipes::WaitNamedPipeW;
 #[cfg(any(test, feature = "test-helpers"))]
@@ -152,7 +152,7 @@ pub(crate) fn send_raw_line_to_pipe(
 
     writeln!(stream, "{line}").map_err(|e| ClientError::Io(e.to_string()))?;
     stream.flush().map_err(|e| ClientError::Io(e.to_string()))?;
-    read_response_line(&mut stream)
+    read_response_line(stream)
 }
 
 /// 名前付きパイプが接続可能になるまで待つ
@@ -231,23 +231,24 @@ fn send_request_to(
 
     writeln!(stream, "{body}").map_err(|e| ClientError::Io(e.to_string()))?;
     stream.flush().map_err(|e| ClientError::Io(e.to_string()))?;
-    read_response_line(&mut stream)
+    read_response_line(stream)
 }
 
-fn read_response_line(stream: &mut File) -> Result<OneshotIpcResponse, ClientError> {
-    let started = Instant::now();
-    // サーバーが応答せず切断する経路 (過大要求破棄など) でも固まらないよう、
-    // 受信データまたは切断をタイムアウト付きで待つ
-    while !pipe_has_pending_data(stream) {
-        if started.elapsed() > RESPONSE_READ_TIMEOUT {
-            return Err(ClientError::Io("応答がタイムアウトしました".into()));
-        }
-        if !pipe_is_still_connected(stream) {
-            return Err(ClientError::Io("常駐プロセスが応答前に切断しました".into()));
-        }
-        thread::sleep(Duration::from_millis(10));
+fn read_response_line(stream: File) -> Result<OneshotIpcResponse, ClientError> {
+    // ポーリングせず、読み取り専用スレッドのブロッキング読み取りを
+    // タイムアウト付きで待つ。サーバーが切断した場合は EOF で即座に戻る
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        // 受信側がタイムアウトで破棄済みの場合は送信失敗を無視する
+        let _ = tx.send(read_response_blocking(stream));
+    });
+    match rx.recv_timeout(RESPONSE_READ_TIMEOUT) {
+        Ok(result) => result,
+        Err(_) => Err(ClientError::Io("応答がタイムアウトしました".into())),
     }
+}
 
+fn read_response_blocking(stream: File) -> Result<OneshotIpcResponse, ClientError> {
     let mut reader = BufReader::new(stream);
     loop {
         let line = match read_bounded_line(&mut reader) {
@@ -262,45 +263,10 @@ fn read_response_line(stream: &mut File) -> Result<OneshotIpcResponse, ClientErr
         };
         let trimmed = line.trim();
         if trimmed.is_empty() {
-            if started.elapsed() > RESPONSE_READ_TIMEOUT {
-                return Err(ClientError::Io("応答がタイムアウトしました".into()));
-            }
             continue;
         }
         return parse_response(trimmed).map_err(|e| ClientError::Protocol(e.to_string()));
     }
-}
-
-fn pipe_has_pending_data(stream: &File) -> bool {
-    let mut avail = 0u32;
-    // SAFETY: `stream` が所有する有効なパイプハンドルを借用し、`avail` は呼び出し中に生存する
-    let ok = unsafe {
-        PeekNamedPipe(
-            HANDLE(stream.as_raw_handle()),
-            None,
-            0,
-            None,
-            Some(&raw mut avail),
-            None,
-        )
-    };
-    ok.is_ok() && avail > 0
-}
-
-fn pipe_is_still_connected(stream: &File) -> bool {
-    let mut avail = 0u32;
-    // SAFETY: `stream` が所有する有効なパイプハンドルを借用し、`avail` は呼び出し中に生存する
-    unsafe {
-        PeekNamedPipe(
-            HANDLE(stream.as_raw_handle()),
-            None,
-            0,
-            None,
-            Some(&raw mut avail),
-            None,
-        )
-    }
-    .is_ok()
 }
 
 // ======================================================================
