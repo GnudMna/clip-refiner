@@ -129,6 +129,20 @@ function Invoke-CargoTest {
     }
 }
 
+# 実機のグローバルホットキーを登録する `#[ignore]` 付きテストを実行する
+#
+# 常駐中の ClipRefiner や他アプリが同じキーを使っていると失敗するため、通常のテストには含めない。
+# リリース前に release.ps1 が呼び、`FakeRegistrar` と実際の OS 登録の挙動のずれを検出する
+function Invoke-CargoIgnoredTest {
+    [CmdletBinding()]
+    param()
+
+    Invoke-CargoWithLinkRetry -CommandLabel 'cargo test -- --ignored' -CargoArgs @(
+        'test', '--locked', '-p', 'clip-refiner', '--lib', '--features', $script:CargoTestFeatures,
+        '--', '--ignored'
+    )
+}
+
 # doctests を実行する
 function Invoke-CargoDocTest {
     [CmdletBinding()]

@@ -6,13 +6,12 @@ use crate::tray::hotkey::HotkeyHandler;
 // ======================================================================
 // パブリック関数
 // ======================================================================
-/// テスト専用の `Alt+Ctrl+Shift` 系割り当てでグローバルホットキー登録が成功することを検証する
+/// 既定のホットキー割り当てがインメモリの登録先へすべて登録できることを検証する
 ///
-/// 登録に失敗したホットキーがある場合はパニックする
+/// 実機のグローバルホットキーは登録しない。登録に失敗したホットキーがある場合はパニックする
 pub fn assert_test_hotkeys_register() {
     let hotkeys = test_hotkey_settings();
-    let (handler, failures) =
-        HotkeyHandler::new(&hotkeys, &[]).expect("テスト用ホットキーハンドラの初期化に失敗");
+    let (handler, failures) = HotkeyHandler::new_in_memory(&hotkeys);
     assert!(
         failures.is_empty(),
         "テスト用ホットキーの登録に失敗: {failures:?}"
@@ -38,9 +37,9 @@ pub fn query_webview2_runtime_available() -> bool {
     crate::platform::webview2::is_runtime_available()
 }
 
-/// 常駐中の本体や他アプリと衝突しにくいキー割り当てを返す
+/// テスト用のキー割り当てを返す
 ///
-/// 本体の既定 (固定キー・お気に入りスロットとも `Alt+Shift` 系) と重ならないよう `Alt+Ctrl+Shift` 系を使う
+/// 登録先はインメモリのため OS とは衝突しない。同一ハンドラ内で重複しないよう割り当てる
 fn test_hotkey_settings() -> HotkeySettings {
     HotkeySettings {
         quick_selector: "Alt+Ctrl+Shift+A".to_string(),

@@ -48,10 +48,11 @@ git switch -c release/v1.1.0 origin/develop
 3. `Cargo.lock` の workspace パッケージ version を同期
 4. [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節を `## x.y.z - YYYY-MM-DD` へ移し、空の `## Unreleased` を残す
 5. `check.ps1` で [品質チェック](testing.md#品質チェック) (E2E を含む全項目)。pre-push は E2E を含まないため、E2E はここで必ず通す (`CLIP_REFINER_SKIP_E2E` は無効化する)
-6. `Release: v{version}` で Git コミット (`Cargo.lock` を含む)
-7. `build-msi.ps1` で MSI を作成し内容を検証 (`THIRD_PARTY_NOTICES`・利用者向けドキュメント同梱。mdBook が必要)
-8. `build-portable.ps1` でポータブル ZIP を作成する (MSI 作成済みなら `-SkipBuild` / `-SkipNotices` で成果物を再利用)
-9. 作成した MSI / ポータブル ZIP ごとに `minisign` で `<asset>.minisig` を作り、`keys/update-signing/*.pub` で検証する (秘密鍵がパスワード保護なら各アセットで入力を求められる)。署名の準備 (`minisign`・`CLIP_REFINER_SIGNING_KEY`・公開鍵) はビルド前に確認する
+6. 実機のグローバルホットキーを登録する `#[ignore]` 付きテストを `cargo test -- --ignored` で実行する。常駐中の ClipRefiner が同じキーを使っていると失敗するため、事前に終了しておく
+7. `Release: v{version}` で Git コミット (`Cargo.lock` を含む)
+8. `build-msi.ps1` で MSI を作成し内容を検証 (`THIRD_PARTY_NOTICES`・利用者向けドキュメント同梱。mdBook が必要)
+9. `build-portable.ps1` でポータブル ZIP を作成する (MSI 作成済みなら `-SkipBuild` / `-SkipNotices` で成果物を再利用)
+10. 作成した MSI / ポータブル ZIP ごとに `minisign` で `<asset>.minisig` を作り、`keys/update-signing/*.pub` で検証する (秘密鍵がパスワード保護なら各アセットで入力を求められる)。署名の準備 (`minisign`・`CLIP_REFINER_SIGNING_KEY`・公開鍵) はビルド前に確認する
 
 **主なオプション:**
 
@@ -61,7 +62,7 @@ git switch -c release/v1.1.0 origin/develop
 | `-Version x.y.z` | 新バージョンを明示指定 (`-Bump` と排他) |
 | `-Date yyyy-MM-dd` | リリース日 (既定: 本日) |
 | `-DryRun` | 更新予定を表示するのみ |
-| `-SkipCheck` | 品質チェックをスキップ |
+| `-SkipCheck` | 品質チェックと実機ホットキー登録テストをスキップ |
 | `-SkipMsi` | MSI 作成をスキップ |
 | `-SkipPortable` | ポータブル ZIP 作成をスキップ |
 | `-NoCommit` | Git コミットをスキップ |
