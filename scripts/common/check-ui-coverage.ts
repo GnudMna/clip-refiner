@@ -49,6 +49,7 @@ const unmeasuredFiles: ReadonlySet<string> = new Set([
     'settings/regex/regex_ui.ts',
     'settings/shared.ts',
     'shared/dom.ts',
+    'shared/shown_ipc.ts',
 ]);
 
 /**

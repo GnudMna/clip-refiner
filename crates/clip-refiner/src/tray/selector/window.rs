@@ -2,10 +2,11 @@
 //!
 //! クイックセレクターと登録クリップセレクターで共有するウィンドウ生成・表示制御を提供する
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
@@ -23,6 +24,7 @@ use wry::{
     WebViewExtWindows,
 };
 
+use super::show_timing::{SHOWN_IPC_MESSAGE, ShowTiming};
 use super::webview_policy::{
     apply_webview_csp, inline_script_block, is_allowed_webview_navigation,
     preview_denied_webview_url,
@@ -264,6 +266,12 @@ pub(crate) struct WebSelectorWindow {
     window: Arc<Window>,
     /// `WebView` コンテキスト
     _context: WebContext,
+    /// 表示要求から描画完了までの時間計測
+    show_timing: Arc<ShowTiming>,
+    /// 構築を開始した時刻 (初回表示の計測起点)
+    created_at: Instant,
+    /// 一度でも表示したか
+    shown_once: Cell<bool>,
 }
 
 impl WebSelectorWindow {
@@ -274,7 +282,8 @@ impl WebSelectorWindow {
     /// 同一ディレクトリ再試行のあとプロセス固有ディレクトリへフォールバックする。
     /// プロセスの異常終了は `WebViewEvent::ProcessFailed` で通知する。
     /// 外部 URL へのページ遷移・`window.open`・ダウンロードは拒否し、
-    /// 右クリックの既定コンテキストメニューも無効化する
+    /// 右クリックの既定コンテキストメニューも無効化する。
+    /// ページからの描画完了 (`SHOWN_IPC_MESSAGE`) は `ipc_handler` へ渡さず表示時間の計測に使う
     ///
     /// # Arguments
     /// * `window` - ホストとなる `tao` ウィンドウ
@@ -292,12 +301,21 @@ impl WebSelectorWindow {
         ipc_handler: impl Fn(wry::http::Request<String>) + Send + Sync + 'static,
         options: WebViewWindowOptions,
     ) -> anyhow::Result<Self> {
+        let created_at = Instant::now();
+        let show_timing = Arc::new(ShowTiming::new(window.title()));
         let window = Arc::new(window);
         let data_dir_name = webview_data_dir_name();
         let base_dir = std::env::temp_dir().join(&data_dir_name);
         let fallback_dir = base_dir.join(format!("pid-{}", std::process::id()));
+        let timing_for_ipc = Arc::clone(&show_timing);
         let ipc_handler: Arc<dyn Fn(wry::http::Request<String>) + Send + Sync + 'static> =
-            Arc::new(ipc_handler);
+            Arc::new(move |req: wry::http::Request<String>| {
+                if req.body() == SHOWN_IPC_MESSAGE {
+                    timing_for_ipc.report_shown();
+                } else {
+                    ipc_handler(req);
+                }
+            });
         let candidates = data_dir_candidates(
             &base_dir,
             &fallback_dir,
@@ -309,17 +327,24 @@ impl WebSelectorWindow {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_millis(120));
             }
-            match Self::build_once(Arc::clone(&window), data_dir, html, &ipc_handler, options) {
-                Ok(built) => {
+            match Self::build_once(&window, data_dir, html, &ipc_handler, options) {
+                Ok((webview, context)) => {
                     if data_dir == fallback_dir {
                         FALLBACK_DIR_ACTIVE.store(true, Ordering::Relaxed);
                     }
                     if let Err(err) =
-                        register_process_failed_handler(&built.webview, proxy.clone(), built.id())
+                        register_process_failed_handler(&webview, proxy.clone(), window.id())
                     {
                         crate::log_warn!("WebView のプロセス異常終了の監視を登録できません: {err}");
                     }
-                    return Ok(built);
+                    return Ok(Self {
+                        webview,
+                        window,
+                        _context: context,
+                        show_timing,
+                        created_at,
+                        shown_once: Cell::new(false),
+                    });
                 }
                 Err(err) => {
                     crate::log_warn!(
@@ -339,12 +364,12 @@ impl WebSelectorWindow {
 
     /// 指定データディレクトリで `WebView` を1回構築する
     fn build_once(
-        window: Arc<Window>,
+        window: &Window,
         data_dir: &Path,
         html: &str,
         ipc_handler: &Arc<dyn Fn(wry::http::Request<String>) + Send + Sync + 'static>,
         options: WebViewWindowOptions,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<(WebView, WebContext)> {
         if let Some(parent) = data_dir.parent() {
             std::fs::create_dir_all(parent).with_context(|| {
                 format!(
@@ -400,23 +425,27 @@ impl WebSelectorWindow {
             builder = builder.with_additional_browser_args(args);
         }
         let webview = builder
-            .build(window.as_ref())
+            .build(window)
             .with_context(|| format!("WebView の構築に失敗: {}", data_dir.display()))?;
 
-        Ok(Self {
-            webview,
-            window,
-            _context: context,
-        })
+        Ok((webview, context))
     }
 
     /// ウィンドウを表示し、JavaScript を実行する
     ///
-    /// 表示の前にメモリ使用レベルを通常へ戻す
+    /// 表示の前にメモリ使用レベルを通常へ戻す。初回は構築の開始時刻、以降は呼び出し時刻を
+    /// 起点に、ページの描画完了までの時間を計測する
     ///
     /// # Arguments
     /// * `script` - 表示直後に実行する JavaScript
     pub fn show_with_script(&self, script: &str) {
+        let cold = !self.shown_once.replace(true);
+        let started = if cold {
+            self.created_at
+        } else {
+            Instant::now()
+        };
+        self.show_timing.start(started, cold);
         apply_memory_usage_level(&self.webview, true);
         self.window.set_visible(true);
         self.window.set_focus();

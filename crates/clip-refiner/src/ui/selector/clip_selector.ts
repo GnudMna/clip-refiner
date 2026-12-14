@@ -2,6 +2,7 @@
  * 登録クリップセレクター UI (DOM / IPC)
  */
 import { requiredById, requiredChild } from '../shared/dom.ts';
+import { notifyShownAfterPaint } from '../shared/shown_ipc.ts';
 
 import SelectorCommon from './selector_common.ts';
 import { closeSelectorWindow, postIpc } from './selector_ipc.ts';
@@ -634,6 +635,7 @@ const focusInput: ClipSelectorFocusInput = (nextItems) => {
     // 前回表示時の選択を引き継がず、先頭 (空なら登録行) から始める
     applyFilter(items[0]?.id ?? null);
     focusSearchInput(input);
+    notifyShownAfterPaint();
 };
 // Window.focusInput は画面別の型の交差のため、この画面の型だけで代入できない
 window.focusInput = focusInput as Window['focusInput'];

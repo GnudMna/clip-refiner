@@ -4,6 +4,7 @@ mod clip;
 mod lazy;
 mod quick;
 mod retention;
+mod show_timing;
 mod ui;
 mod view_model;
 mod webview_policy;

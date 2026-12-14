@@ -270,6 +270,20 @@ fuzz とは別の観点で、巨大入力での処理時間の悪化を検知す
 
 基準は `target/criterion/` に保存する (Git 管理外)。ぶれの範囲に収まる差は「有意な変化なし」と表示される。悪化を示した場合は再計測して再現を確かめる。HTML レポートは `target/criterion/report/index.html` に出力する。モードを追加・変更して性能が気になる場合は、`transforms.rs` の `bench_transforms` にケースを足す。
 
+### WebView の表示時間
+
+各 `WebView` (クイックセレクター・登録クリップセレクター・設定ウィンドウ) は、表示時のデータ反映を描画し終えた時点で `__shown` を IPC で送る (`ui/shared/shown_ipc.ts`)。アプリは表示要求からの経過時間を debug ログに出す (`tray/selector/show_timing.rs`)。初回 (`cold`) は `WebView` の構築開始から、2 回目以降 (`warm`) は表示要求からの時間になる。E2E の `E2E_READY` も同じ時点で出す。
+
+```powershell
+# debug ログを有効にして起動し、各画面を数回ずつ開く
+$env:RUST_LOG = 'clip_refiner=debug'; & target/release/ClipRefiner.exe
+
+# ログから表示時間を抜き出す (例: "WebView 表示時間: ClipRefiner Quick Selector cold 812 ms")
+Select-String -Path "$env:APPDATA/ClipRefiner/logs/clip-refiner.log.*" -Pattern 'WebView 表示時間'
+```
+
+ポータブル版のログは `<実行ファイルのフォルダ>/data/logs/` にある。表示まわりを変えたときは、変更前後でそれぞれ初回と 2 回目以降を比べる。
+
 ## 品質チェック
 
 `scripts/windows/check.ps1` で品質チェック一式を実行する。コード整形だけなら `scripts/windows/format.ps1` で rustfmt と Prettier を適用し、markdownlint で自動修正できる Markdown の違反を直す。

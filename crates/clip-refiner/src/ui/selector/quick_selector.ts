@@ -2,6 +2,7 @@
  * クイックセレクター UI (DOM / IPC)
  */
 import { requiredById } from '../shared/dom.ts';
+import { notifyShownAfterPaint } from '../shared/shown_ipc.ts';
 
 import SelectorCommon from './selector_common.ts';
 import { closeSelectorWindow, postIpc } from './selector_ipc.ts';
@@ -443,6 +444,7 @@ const focusInput: QuickSelectorFocusInput = (modeId, modesJson, expanded) => {
         loadModes(modesJson);
     }
     applyFocus(modeId);
+    notifyShownAfterPaint();
 };
 // Window.focusInput は画面別の型の交差のため、この画面の型だけで代入できない
 window.focusInput = focusInput as Window['focusInput'];
