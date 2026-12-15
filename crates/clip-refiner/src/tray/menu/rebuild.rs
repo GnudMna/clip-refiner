@@ -3,12 +3,25 @@
 use anyhow::Result;
 use tray_icon::menu::{CheckMenuItem, IsMenuItem, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 
+use crate::security::format_public_snippet;
+
 /// トレイの動的レコード一覧メニュー用スニペット最大文字数
 pub(crate) const DYNAMIC_RECORD_MENU_SNIPPET_MAX_CHARS: usize = 30;
 
 // ======================================================================
 // パブリック関数
 // ======================================================================
+/// 履歴・連続記録メニュー用に本文を短縮し、機密らしければマスクする
+///
+/// # Arguments
+/// * `text` - 履歴・連続記録の本文
+///
+/// # Returns
+/// * `String` - 最大 `DYNAMIC_RECORD_MENU_SNIPPET_MAX_CHARS` 文字の表示用スニペット
+pub(crate) fn format_menu_snippet(text: &str) -> String {
+    format_public_snippet(text, DYNAMIC_RECORD_MENU_SNIPPET_MAX_CHARS)
+}
+
 /// メニュー項目の表示文字列として安全な形に変換する
 ///
 /// muda は `&` をショートカット文字の指定として解釈するため `&&` にする

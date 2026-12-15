@@ -247,6 +247,17 @@ impl ClipboardSessionState {
         self.history_store.lock_ignore_poison().entry_at(index)
     }
 
+    /// 指定インデックスの履歴のメニュー表示用スニペットを取得する
+    ///
+    /// # Arguments
+    /// * `index` - 履歴ストア内のインデックス (0 が最新)
+    ///
+    /// # Returns
+    /// * `Option<SecretString>` - 復号成功時は `Some(スニペット)`、範囲外や復号失敗時は `None`
+    pub fn get_history_snippet(&self, index: usize) -> Option<SecretString> {
+        self.history_store.lock_ignore_poison().snippet_at(index)
+    }
+
     /// 履歴をすべて復号して先頭 (最新) から順に返す
     ///
     /// # Arguments
@@ -306,10 +317,24 @@ impl ClipboardSessionState {
     ///
     /// # Returns
     /// * `Option<SecretString>` - 復号成功時は `Some(本文)`、範囲外や復号失敗時は `None`
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn get_continuous_record_entry(&self, index: usize) -> Option<SecretString> {
         self.continuous_record_store
             .lock_ignore_poison()
             .entry_at(index)
+    }
+
+    /// 指定インデックスの連続記録のメニュー表示用スニペットを取得する
+    ///
+    /// # Arguments
+    /// * `index` - 連続記録キュー内のインデックス (0 が先頭)
+    ///
+    /// # Returns
+    /// * `Option<SecretString>` - 復号成功時は `Some(スニペット)`、範囲外や復号失敗時は `None`
+    pub fn get_continuous_record_snippet(&self, index: usize) -> Option<SecretString> {
+        self.continuous_record_store
+            .lock_ignore_poison()
+            .snippet_at(index)
     }
 
     /// 連続記録をすべて復号してキュー先頭から順に返す

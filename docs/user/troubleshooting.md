@@ -9,7 +9,7 @@
 | 起動してもウィンドウが出ない | 常駐モードは通知領域のみで動作する。隠れているアイコンも確認する |
 | 「ClipRefinerは既に実行されています。」と通知される | 常駐は同じ Windows ログオンセッションで 1 つしか起動できない。2 つ目の起動は通知して終了する。通知領域の既存のアイコンを確認する。ワンショットは常駐中も実行できる |
 | 設定・セレクターが開かない | WebView2 Runtime 未導入の可能性。起動時通知や表示失敗時の導入ページ案内に従い Evergreen Runtime を入れ、アプリを再起動する。手動導入は [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) |
-| アイドル時のメモリ使用量が増える | セレクターは既定 `Keep` で非表示後も `WebView` を保持する。[セレクター WebView の保持](configuration.md#セレクター-webview-の保持-selector_webview_retention) で `DisposeOnHide` / `DisposeAfterIdle` に切り替える |
+| アイドル時のメモリ使用量が増える | セレクターの `WebView` は既定 (`DisposeAfterIdle`) では非表示から 5 分たつまで保持される。以前の版から使っている設定ファイルは `Keep` のままのことがある。[セレクター WebView の保持](configuration.md#セレクター-webview-の保持-selector_webview_retention) で `DisposeAfterIdle` / `DisposeOnHide` に切り替える |
 
 ## 加工・監視
 

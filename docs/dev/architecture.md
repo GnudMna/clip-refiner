@@ -118,6 +118,18 @@ OS 連携と IPC の置き場所は次のとおり。
 
 Rust 側 (`tray/selector/`) は CSS とバンドル JS をインライン展開して `WebView` に渡す (`embed_quick_selector_assets` / `embed_clip_selector_assets`)。設定 / セレクター `WebView` は埋め込み HTML (`NavigateToString`) のみを表示する。CSP で外部 script / connect / frame を禁止し、インライン script は埋め込んだバンドル JS の SHA-256 ハッシュだけを `script-src` で許可し (`inline_script_block` と `apply_webview_csp` が同じ本文からハッシュを作る)、ナビゲーションハンドラで `http(s)` / `file` 等のページ遷移・`window.open`・ダウンロードを拒否する。初期読み込みは `about:blank` または埋め込んだ HTML と一致する `data:text/html;base64` のみ許可する (`selector/webview_policy.rs`)。
 
+### WebView のライフサイクル
+
+クイックセレクター・登録クリップセレクター・設定ウィンドウの各 `WebView` と画面 OCR オーバーレイは起動時には生成せず、初回表示時に作成する。起動時は空シェル (`SettingsWindow::new_shell`・`init_quick_selector` など) のみ保持する。
+
+- **セレクターの保持:** 非表示後の扱いは `selector_webview_retention` で選べる (`Keep` で保持、`DisposeOnHide` で非表示時破棄、既定の `DisposeAfterIdle` で N 分アイドル後に破棄)。保持中の非表示 `WebView` は `SetIsVisible(false)` と `TrySuspend` で描画とスクリプトを止め、表示時に `Resume` する。非表示は `hide_with_retention`、方針変更後の同期と期限到来破棄は毎ループの `sync_selector_retention`、アイドル起床は `apply_idle_control_flow` (`ControlFlow::WaitUntil`) が担う
+- **非表示中のメモリ使用レベル:** 保持しているセレクターは `WebSelectorWindow::hide` で `WebView2` のメモリ使用レベルを低 (`SetMemoryUsageTargetLevel`) にし、`show_with_script` で表示の前に通常へ戻す。`ICoreWebView2_19` を持たない古いランタイムでは切り替えない
+- **設定ウィンドウと OCR オーバーレイ:** 非表示時に破棄する (アイドル時の RSS 削減)。OCR オーバーレイの破棄は `OcrEvent::DisposeOverlay` を経由する
+- **`WebView2` の環境の共有:** 全 `WebView` が `%TEMP%\ClipRefiner-WebView2` を共有し、browser / GPU プロセスを 1 組にまとめる (同時に表示しても増えるのは描画プロセスだけ)。同じディレクトリの環境は起動オプションが一致しないと作れないため、`WebView` ごとにブラウザ引数を変えない。直前プロセスのロックで退避用の `pid-*` へ切り替えたら、以降の `WebView` も同じ退避先で作る
+- **プロセスの異常終了:** browser / 描画プロセスの終了 (`ProcessFailed`) は `WebViewEvent::ProcessFailed` でイベントループへ送り、該当ウィンドウの `WebView` を破棄して次の表示で作り直す。表示中だった場合は通知する。GPU など自動で再起動する補助プロセスの終了と応答なしでは作り直さない。browser プロセスの終了は共有している全 `WebView` に届く
+- **イベントループとの関係:** 遅延生成のため `App::handle_event` と `SettingsWindow::show` は `EventLoopWindowTarget` を受け取る
+- **テスト:** ライフサイクルのテストは [WebView の回帰検知](testing.md#webview-の回帰検知) を参照する
+
 ### `tray/` の責務分担
 
 トレイ常駐 UI は **インフラ層** (`menu/`, `event/`, `worker/` など) と **機能ドメイン層** (`features/`, `settings/apply/patch/`) に分ける。新機能を追加するときは、まず `features/` にメニュー構築とクリック処理をまとめ、設定ウィンドウ連携が必要なら `settings/apply/patch/` にパッチ適用を追加する。
@@ -187,7 +199,7 @@ Rust 側 (`tray/selector/`) は CSS とバンドル JS をインライン展開�
 
 署名の公開鍵は同クレートの `build.rs` が `keys/update-signing/*.pub` から埋め込む。検証の仕様 (digest・署名・アセット名) は利用者向けの [アプリ更新の検証](../user/security.md#アプリ更新の検証) を正とし、本書では繰り返さない。失敗の理由は `UpdateError` (`error.rs`) に集約する。
 
-統合テストは `clip-refiner-updater/tests/update.rs` と同クレートの `test_helpers` でローカル HTTP モックサーバを立て、確認から展開までを固定する。成否の判定は `app/flow.rs` のユニットテストで、副作用を差し替えて検証する。
+テストの構成は [アプリ更新のテスト](testing.md#アプリ更新-clip-refiner-updatertests) を参照する。
 
 ### デスクトップ通知
 
@@ -240,15 +252,12 @@ flowchart TB
         CS["ClipSelector (WebView)"]
         SW["SettingsWindow (WebView)"]
         Paste["連続記録貼り付け (SendInput Ctrl+V)"]
+        GHK["GlobalHotKeyEvent::set_event_handler"]
         App --> Tray
         App --> QS
         App --> CS
         App --> SW
         App --> Paste
-    end
-
-    subgraph hotkey_thread ["ホットキーリスナースレッド"]
-        GHK["GlobalHotKeyEvent::receiver()"]
     end
 
     subgraph listener ["クリップボードリスナスレッド"]
@@ -278,7 +287,7 @@ flowchart TB
     State[("AppState (Arc)")]
     CLI["ワンショット CLI (--mode / --pipeline)"]
 
-    GHK -->|"HotkeyEvent::Received"| App
+    GHK -->|"HotkeyEvent::Received (EventLoopProxy)"| App
     App -->|"ClipboardCommand (mpsc)"| WL
     CFL -->|"ClipboardChanged (mpsc)"| WL
     CFW -->|"ConfigFileChanged (mpsc)"| WL
@@ -295,26 +304,38 @@ flowchart TB
 | コンポーネント | スレッド | 責務 |
 | :--- | :--- | :--- |
 | **Event Loop** (`tray/runner.rs`) | メイン | ウィンドウイベント、トレイメニュー、WebView IPC (セレクター・設定ウィンドウ)、`AppEvent` の受信と `App::handle_event` への振り分け。連続記録貼り付けでは `RecordEvent::SendPaste` を受けて `SendInput` で `Ctrl+V` を送る |
-| **Hotkey Listener** (`tray/hotkey/`) | 専用 | `global-hotkey` のイベントをブロッキング受信し、`EventLoopProxy` 経由で `HotkeyEvent::Received` をメインスレッドへ送る。受信待ちの上限 (`HOTKEY_RECV_TIMEOUT`、500ms) は停止フラグを確認する間隔で、イベントは届いた時点で受け取る (応答性に影響しない)。連続記録貼り付け (`Alt+Shift+X`) もここで受信し、メインスレッドの `HotkeyHandler` が `PasteContinuousRecordFront` をワーカーへ送る |
+| **Hotkey Listener** (`tray/hotkey/`) | メイン | `global-hotkey` のイベントハンドラ (`set_event_handler`) が、`EventLoopProxy` 経由で `HotkeyEvent::Received` をイベントループへ送る。専用スレッドや定期的な起床は持たない。ハンドラはプロセスで 1 回しか設定できないため固定し、転送先のプロキシだけを `start_event_listener` で設定し、ガードの破棄で外す。連続記録貼り付け (`Alt+Shift+X`) もここで受信し、メインスレッドの `HotkeyHandler` が `PasteContinuousRecordFront` をワーカーへ送る |
 | **Paste helper** (`tray/paste_watcher/`) | (ヘルパー) | キュー先頭のクリップボード書き込みロジックと `Ctrl+V` の `SendInput`。専用スレッドは持たない |
 | **Clipboard Listener** (`tray/worker/clipboard_listener.rs`) | 専用 | メッセージ専用ウィンドウで `AddClipboardFormatListener` を登録し、`WM_CLIPBOARDUPDATE` を `ClipboardCommand::ClipboardChanged` としてワーカーへ送る。連打は未処理フラグで束ねる。初期化失敗時はワーカーがシーケンストークンの短周期 peek にフォールバックする |
-| **Config Watcher** (`tray/worker/config_watcher.rs`) | 専用 | 設定ディレクトリを `FindFirstChangeNotification` で監視し、`ConfigFileChanged` でワーカーを起床する。変更の有無は `config_sync` の本文指紋 (BLAKE3) で判定する。待機は停止イベントと変更通知の `WaitForMultipleObjects` で、変更が無い間は起床しない。監視中もワーカーが約 30 秒ごとに指紋を確かめる (通知の取りこぼし対策)。監視が途中で失敗したら 0.5 秒から最大 30 秒まで間隔を倍にしながら再開を試み、5 回続けて失敗すると利用者へ通知する。初期化失敗時は約 2 秒ごとの指紋確認にフォールバックする |
-| **Oneshot IPC Server** (`ipc/`) | 専用 (+ 接続ごとの一時スレッド) | 名前付きパイプでワンショット要求を受け、`ProcessOneshotPipeline` をワーカーへ委譲する。待受スレッドは接続を一時スレッドへ渡して次インスタンスの待受を続け、同時処理を `MAX_ACTIVE_CONNECTIONS` (4) に制限する (上限中は枠が空くまで次の接続を保留)。要求 1 行の読み取りは `REQUEST_READ_TIMEOUT` (5 秒) で打ち切り、overlapped I/O の完了をイベントで待つ (到着時は即座に読み、期限で `CancelIoEx` する) ため、要求を送らない接続が枠を占有し続けない。手持ちインスタンスが無いときだけ `FILE_FLAG_FIRST_PIPE_INSTANCE` で作成し、名前の先取りを避ける。パイプ名は `ONESHOT_IPC_PIPE_NAME` + `.<セッション ID>` で、CLI は `GetNamedPipeServerSessionId` で作成元が同じセッションか確かめる。待受スレッドの起動に失敗しても常駐は監視を続けたまま通知する。DACL などの保護は [ワンショット IPC](../user/security.md#ワンショット-ipc) を参照 |
-| **Clipboard Worker** (`tray/worker/`) | 専用 | すべてのクリップボード読み書き (`OwnedClipboard`)、監視ループ、設定ファイルの外部変更検知。`recv_timeout` でコマンド受信と監視チックを交互に処理。Event / 連続記録かつリスナ稼働時は `ClipboardChanged` / `ConfigFileChanged` で起床する。Polling は次の `interval_ms` まで眠り、監視世代 (`bump_monitor_generation`) と監視周期の変更は `WorkerState::wake` が送る `Wake` で起床する。再起動・破棄時は `Shutdown` 後にリスナ・設定監視とワーカーを join してから戻る |
+| **Config Watcher** (`tray/worker/config_watcher.rs`) | 専用 | 設定ディレクトリの変更を `FindFirstChangeNotification` で待ち、`ConfigFileChanged` でワーカーを起床する ([設定ディレクトリの監視](#設定ディレクトリの監視)) |
+| **Oneshot IPC Server** (`ipc/`) | 専用 (+ 接続ごとの一時スレッド) | 名前付きパイプでワンショット要求を受け、`ProcessOneshotPipeline` をワーカーへ委譲する ([ワンショット IPC サーバ](#ワンショット-ipc-サーバ)) |
+| **Clipboard Worker** (`tray/worker/`) | 専用 | すべてのクリップボード読み書き (`OwnedClipboard`)、監視ループ、設定ファイルの外部変更検知 ([ワーカーの起床](#ワーカーの起床)) |
 | **Image File Host** (`clip-refiner-core` の `native/clipboard_file`) | 専用 (STA) | 画像を仮想ファイルとして載せ、貼り付け先からの要求に応じる。ワーカーの `OwnedClipboard` が最初の書き込みで起動し、破棄時に join する |
 | **AppState** (`tray/state/`) | 共有 (`Arc`) | 設定 (`RwLock`)、監視世代、イベントプロキシ。履歴・Undo・二重加工防止は `clipboard_session()`、ワーカー稼働は `worker()`、設定ディスク同期は `config_sync()`、設定 UI 適用待ちは `settings_pending()` 経由 |
 
-### UI の遅延生成
+#### ワーカーの起床
 
-クイックセレクター・登録クリップセレクター・設定ウィンドウの各 `WebView` と画面 OCR オーバーレイは起動時には生成せず、初回表示時に作成する。起動時は空シェル (`SettingsWindow::new_shell`・`init_quick_selector` など) のみ保持する。
+- `recv_timeout` でコマンド受信と監視チックを交互に処理する
+- Event / 連続記録かつリスナ稼働時は `ClipboardChanged` / `ConfigFileChanged` で起床する
+- Polling は次の `interval_ms` まで眠り (自動変換も連続記録も無効な間は監視モードによらず安全網の間隔まで眠る)、監視世代 (`bump_monitor_generation`) と監視周期の変更は `WorkerState::wake` が送る `Wake` で起床する
+- 再起動・破棄時は `Shutdown` 後にリスナ・設定監視とワーカーを join してから戻る
 
-- **セレクターの保持:** 非表示後の扱いは `selector_webview_retention` で選べる (`Keep` 既定で保持、`DisposeOnHide` で非表示時破棄、`DisposeAfterIdle` で N 分アイドル後に破棄)。非表示は `hide_with_retention`、方針変更後の同期と期限到来破棄は毎ループの `sync_selector_retention`、アイドル起床は `apply_idle_control_flow` (`ControlFlow::WaitUntil`) が担う
-- **非表示中のメモリ使用レベル:** 保持しているセレクターは `WebSelectorWindow::hide` で `WebView2` のメモリ使用レベルを低 (`SetMemoryUsageTargetLevel`) にし、`show_with_script` で表示の前に通常へ戻す。`ICoreWebView2_19` を持たない古いランタイムでは切り替えない
-- **設定ウィンドウと OCR オーバーレイ:** 非表示時に破棄する (アイドル時の RSS 削減)。OCR オーバーレイの破棄は `OcrEvent::DisposeOverlay` を経由する
-- **`WebView2` の環境の共有:** 全 `WebView` が `%TEMP%\ClipRefiner-WebView2` を共有し、browser / GPU プロセスを 1 組にまとめる (同時に表示しても増えるのは描画プロセスだけ)。同じディレクトリの環境は起動オプションが一致しないと作れないため、`WebView` ごとにブラウザ引数を変えない。直前プロセスのロックで退避用の `pid-*` へ切り替えたら、以降の `WebView` も同じ退避先で作る
-- **プロセスの異常終了:** browser / 描画プロセスの終了 (`ProcessFailed`) は `WebViewEvent::ProcessFailed` でイベントループへ送り、該当ウィンドウの `WebView` を破棄して次の表示で作り直す。表示中だった場合は通知する。GPU など自動で再起動する補助プロセスの終了と応答なしでは作り直さない。browser プロセスの終了は共有している全 `WebView` に届く
-- **イベントループとの関係:** 遅延生成のため `App::handle_event` と `SettingsWindow::show` は `EventLoopWindowTarget` を受け取る
-- **テスト:** ライフサイクルは `selector/{lazy,quick,clip,retention}.rs`、`settings/window/`、`tray/ocr/capture.rs`、`platform/ocr_overlay/overlay_window.rs` のユニットテストで検証する
+#### 設定ディレクトリの監視
+
+- 変更の有無は `config_sync` の本文指紋 (BLAKE3) で判定する
+- 待機は停止イベントと変更通知の `WaitForMultipleObjects` で、変更が無い間は起床しない
+- 監視中もワーカーが約 30 秒ごとに指紋を確かめる (通知の取りこぼし対策)
+- 監視が途中で失敗したら 0.5 秒から最大 30 秒まで間隔を倍にしながら再開を試み、5 回続けて失敗すると利用者へ通知する
+- 初期化失敗時は約 2 秒ごとの指紋確認にフォールバックする
+
+#### ワンショット IPC サーバ
+
+- 待受スレッドは接続を一時スレッドへ渡して次インスタンスの待受を続け、同時処理を `MAX_ACTIVE_CONNECTIONS` (4) に制限する (上限中は枠が空くまで次の接続を保留)
+- 要求 1 行の読み取りは `REQUEST_READ_TIMEOUT` (5 秒) で打ち切り、overlapped I/O の完了をイベントで待つ (到着時は即座に読み、期限で `CancelIoEx` する) ため、要求を送らない接続が枠を占有し続けない
+- 手持ちインスタンスが無いときだけ `FILE_FLAG_FIRST_PIPE_INSTANCE` で作成し、名前の先取りを避ける
+- パイプ名は `ONESHOT_IPC_PIPE_NAME` + `.<セッション ID>` で、CLI は `GetNamedPipeServerSessionId` で作成元が同じセッションか確かめる
+- 待受スレッドの起動に失敗しても常駐は監視を続けたまま通知する
+- DACL などの保護は [ワンショット IPC](../user/security.md#ワンショット-ipc) を参照
 
 ### 通信の要点
 
@@ -324,7 +345,7 @@ flowchart TB
 - **監視設定の変更 → ワーカー**: 監視世代を進めたとき (`bump_monitor_generation`) と監視周期を変えたときは、`WorkerState::wake` が `ClipboardCommand::Wake` を送り、Polling で次の周期まで眠っているワーカーに待ち時間を計算し直させる
 - **ワンショット CLI → 常駐**: 名前付きパイプで加工要求を送り、サーバーが `ProcessOneshotPipeline` をワーカーへ渡す (監視エコー回避)
 - **ワーカー → UI**: `EventLoopProxy<AppEvent>` でユーザーイベントを送る (例: 設定再読み込み完了、`RecordEvent::SendPaste`)
-- **ホットキー → UI**: 専用スレッドが `HotkeyEvent::Received` を送り、メインスレッドの `HotkeyHandler` が処理
+- **ホットキー → UI**: `global-hotkey` のハンドラが `HotkeyEvent::Received` を送り、メインスレッドの `HotkeyHandler` が処理
 - **登録クリップの指定**: 設定ウィンドウは、一覧内の位置 (`ClipRef::index`) に加えて表示時点の `RegisteredClip::identity_token` (暗号文または画像ファイル名から導出。永続化しない) を送る。`tray/features/clips/` が更新と同じロック内で照合し、一致しなければ何も変更せず `STALE_CLIP_MESSAGE` を設定ウィンドウへ通知して一覧を再描画する。トークンのない設定 IPC メッセージは解釈しない。セレクターとトレイは位置のみ (`ClipRef::unchecked`) で指定する
 - **クリップボード**: 本文の読み書きはワーカースレッド内の `OwnedClipboard` 1 インスタンスに集約する (常駐なしワンショットのみ短命に別インスタンスを開く)。連続記録貼り付けもワーカーが書き込み、メインスレッドは `SendInput` のみ担当する。変更検知は役割を分ける
   - `clipboard_seq` / `AddClipboardFormatListener`: `OpenClipboard` なし (または本文非読) の変更通知

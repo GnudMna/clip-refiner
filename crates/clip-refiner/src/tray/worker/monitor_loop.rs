@@ -17,6 +17,8 @@ use crate::refiner::{OwnedClipboard, RefineContext, TextClipboard};
 const READ_RETRY_INTERVAL: Duration = Duration::from_millis(150);
 /// 同じ変更トークンに対する読み取り失敗後の最大再試行回数
 const READ_RETRY_MAX: u32 = 5;
+/// イベント監視が利用できない状態がこの時間続いたらフォールバック警告を出す
+const EVENT_FALLBACK_WARN_AFTER: Duration = Duration::from_secs(10);
 
 // ======================================================================
 // 監視ループ状態
@@ -39,6 +41,8 @@ pub(super) struct MonitorLoopState {
     pub last_token: u64,
     /// イベント監視フォールバック警告を既に出力したか
     pub event_fallback_warned: bool,
+    /// イベント監視が利用できなくなった時刻 (利用可能なら `None`)
+    pub event_unsupported_since: Option<Instant>,
     /// 加工コンテキスト (正規表現コンパイルキャッシュを保持)
     pub refine_ctx: RefineContext,
 }
@@ -57,6 +61,7 @@ impl MonitorLoopState {
             last_poll_at: Instant::now(),
             last_token: 0,
             event_fallback_warned: false,
+            event_unsupported_since: None,
             refine_ctx: RefineContext::default(),
         }
     }
@@ -112,7 +117,8 @@ impl MonitorLoopState {
 
     /// コマンド待ちのタイムアウトを計算する
     ///
-    /// 監視世代が未開始または追跡中の世代と不一致の場合は短い間隔で再確認する。Event / 連続記録でリスナが稼働中のときは
+    /// 監視世代が未開始または追跡中の世代と不一致の場合は短い間隔で再確認する。自動変換も連続記録も無効なら
+    /// `idle_timeout` まで待つ。Event / 連続記録でリスナが稼働中のときは
     /// 設定外部変更の安全網ポーリング間隔まで待ち、`ClipboardChanged` / `ConfigFileChanged` で起床する
     /// リスナ未使用時はシーケンストークンの短周期 peek にフォールバックする。
     /// Polling は次の周期まで待つ (監視世代と監視周期の変更は `Wake` で起床する)
@@ -134,6 +140,12 @@ impl MonitorLoopState {
         let snap = state.monitor_snapshot();
         if generation == 0 || self.tracked_generation != generation {
             return Duration::from_millis(100);
+        }
+
+        // 自動変換も連続記録も無効なら監視する処理が無いため、安全網の間隔まで眠る
+        // (有効化すると監視世代が進み、`Wake` で起床する)
+        if !snap.auto_processing_enabled() && !snap.continuous_record_enabled {
+            return idle_timeout;
         }
 
         if snap.continuous_record_enabled
@@ -167,15 +179,7 @@ impl MonitorLoopState {
     pub fn tick(&mut self, clipboard: &mut OwnedClipboard, state: &Arc<AppState>) {
         let snap = state.monitor_snapshot();
 
-        if snap.monitor_mode == MonitorMode::Event
-            && !clipboard_seq::supports_event_monitor()
-            && !self.event_fallback_warned
-        {
-            crate::log_warn!(
-                "イベント監視が利用できないため、ポーリング監視にフォールバックします"
-            );
-            self.event_fallback_warned = true;
-        }
+        self.warn_event_fallback_if_persistent(snap.monitor_mode);
 
         if snap.continuous_record_enabled {
             self.tick_continuous_record(clipboard, state, &snap);
@@ -189,6 +193,31 @@ impl MonitorLoopState {
         match Self::effective_mode(snap.monitor_mode) {
             MonitorMode::Event => self.tick_event_processing(clipboard, state, &snap),
             MonitorMode::Polling => self.tick_polling_processing(clipboard, state, &snap),
+        }
+    }
+
+    /// イベント監視が継続して利用できない場合のみフォールバック警告を出す
+    ///
+    /// 画面ロックやセキュアデスクトップ表示中はシーケンストークンが一時的に取得できないため、
+    /// `EVENT_FALLBACK_WARN_AFTER` 以上続いた場合に限って警告する。取得できたら状態を戻す
+    ///
+    /// # Arguments
+    /// * `mode` - 設定上の監視方式
+    fn warn_event_fallback_if_persistent(&mut self, mode: MonitorMode) {
+        if mode != MonitorMode::Event || clipboard_seq::supports_event_monitor() {
+            self.event_unsupported_since = None;
+            self.event_fallback_warned = false;
+            return;
+        }
+
+        let since = *self
+            .event_unsupported_since
+            .get_or_insert_with(Instant::now);
+        if !self.event_fallback_warned && since.elapsed() >= EVENT_FALLBACK_WARN_AFTER {
+            crate::log_warn!(
+                "イベント監視が利用できないため、ポーリング監視にフォールバックします"
+            );
+            self.event_fallback_warned = true;
         }
     }
 

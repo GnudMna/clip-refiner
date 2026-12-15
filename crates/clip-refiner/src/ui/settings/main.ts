@@ -3,6 +3,7 @@
 // ======================================================================
 
 import { requiredById } from '../shared/dom.ts';
+import { notifyShownAfterPaint } from '../shared/shown_ipc.ts';
 import {
     bindClipEditor,
     closeClipEditorIfStale,
@@ -104,6 +105,8 @@ window.loadSettings = function loadSettings(
     snapshot: SettingsSnapshot,
     options?: LoadSettingsOptions
 ) {
+    // 表示を伴わない再読み込みでも送り、表示時以外は Rust 側で無視する
+    notifyShownAfterPaint();
     const opts = options || {};
     const wasEditing = isContentEditing();
     const editingTab = wasEditing ? ctx.activeTab : null;

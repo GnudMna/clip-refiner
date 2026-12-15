@@ -17,6 +17,7 @@
 | `feature` | 新機能・既存機能の変更 | `Feat` / `Update` |
 | `fix` | 不具合修正 | `Fix` |
 | `refactor` | 挙動を変えない内部の整理 | `Refactor` |
+| `perf` | パフォーマンス改善 | `Perf` |
 | `chore` | ビルド・依存・設定・開発環境 | `Chore` |
 | `docs` | ドキュメント | `Docs` |
 | `test` | テストの追加・修正 | `Test` |
@@ -66,7 +67,7 @@ git branch -m <prefix>/<kebab-case>
 
 ### コミット
 
-- コミットメッセージは `<Type>: <日本語の要約>`。Type は上表の `Feat` / `Update` / `Fix` / `Refactor` / `Test` / `Docs` / `Chore` / `Security` (リリースは `Release: v{version}`)
+- コミットメッセージは `<Type>: <日本語の要約>`。Type は上表の `Feat` / `Update` / `Fix` / `Refactor` / `Perf` / `Test` / `Docs` / `Chore` / `Security` (リリースは `Release: v{version}`)
 - 要約は体言止めで、不具合は症状と修正を書く (例: `Fix: UTM 除去で URL より後ろのテキストが消える問題を修正`)。句点は付けない
 - 1 コミット 1 目的にする。コードを変えたら、対応するテスト・ドキュメント・再生成した `*.bundle.js` と [ドキュメント同期](#ドキュメント同期) の対象を同じコミットに含める
 - 利用者に影響する変更は [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` に同じコミットで追記する。書き方は [CHANGELOG の書き方](#changelog-の書き方) に従う

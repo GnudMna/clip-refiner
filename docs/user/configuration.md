@@ -173,7 +173,7 @@ notify_result = false
 
 | キー | 型 | デフォルト | 説明 |
 | :--- | :--- | :--- | :--- |
-| `selector_webview_retention` | string | `"Keep"` | セレクター WebView の保持方針。`"Keep"` (非表示後も保持) / `"DisposeOnHide"` (非表示時に破棄) / `"DisposeAfterIdle"` (アイドル後に破棄) |
+| `selector_webview_retention` | string | `"DisposeAfterIdle"` | セレクター WebView の保持方針。`"Keep"` (非表示後も保持) / `"DisposeOnHide"` (非表示時に破棄) / `"DisposeAfterIdle"` (アイドル後に破棄) |
 | `selector_webview_idle_minutes` | number | `5` | `DisposeAfterIdle` 時に非表示から破棄するまでの分数 (1〜1440)。設定ウィンドウ「一般」タブの詳細設定でも変更可 |
 
 ### 履歴・連続記録モード・除外形式
@@ -327,23 +327,23 @@ pipeline = ["UrlDecode", "Trim", "JsonFormat"]
 
 ## セレクター WebView の保持 (`selector_webview_retention`)
 
-クイックセレクター / 登録クリップセレクターの `WebView` を、非表示後どう扱うか。再表示の速さ (保持) とアイドル時のメモリ (破棄) のトレードオフ。設定ウィンドウと画面 OCR オーバーレイは従来どおり非表示時に破棄する (この設定の対象外)。
+クイックセレクター / 登録クリップセレクターの `WebView` を、非表示後どう扱うか。再表示の速さ (保持) とアイドル時のメモリ (破棄) のトレードオフ。設定ウィンドウと画面 OCR オーバーレイは常に非表示時に破棄する (この設定の対象外)。
 
 | 値 | 動作 |
 | :--- | :--- |
-| `Keep` (既定) | 非表示後も `WebView` を保持し、再表示を高速化する (アイドル時の RSS は増える。非表示のあいだは WebView2 のメモリ使用を抑える) |
+| `Keep` | 非表示後も `WebView` を保持し、再表示を高速化する (アイドル時の RSS は増える。非表示のあいだは WebView2 のメモリ使用を抑える) |
 | `DisposeOnHide` | 非表示時に `WebView` を破棄する |
-| `DisposeAfterIdle` | 非表示から `selector_webview_idle_minutes` 分 (1〜1440、既定 5) 経過後に破棄する |
+| `DisposeAfterIdle` (既定) | 非表示から `selector_webview_idle_minutes` 分 (1〜1440、既定 5) 経過後に破棄する。それまでに再表示すれば保持した `WebView` をそのまま使う |
 
 設定ウィンドウ「一般」タブの詳細設定からも変更できる。`DisposeAfterIdle` のときだけアイドル分数入力が有効になる。
 
 ```toml
-# 再表示を優先 (既定)
-selector_webview_retention = "Keep"
+# 既定: 5 分使わなければ破棄する
+selector_webview_retention = "DisposeAfterIdle"
+selector_webview_idle_minutes = 5
 
-# メモリを優先する場合の例
-# selector_webview_retention = "DisposeAfterIdle"
-# selector_webview_idle_minutes = 5
+# 再表示の速さを常に優先する場合
+# selector_webview_retention = "Keep"
 ```
 
 ## ログ

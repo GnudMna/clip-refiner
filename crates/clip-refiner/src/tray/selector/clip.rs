@@ -29,6 +29,8 @@ pub(crate) enum ClipSelectorIpcAction {
     ResetCounter(usize),
     /// ホバー表示用に登録クリップ本文の全文を要求する
     RequestFullText(usize),
+    /// ホバー表示用に登録画像のプレビューを要求する
+    RequestImagePreview(usize),
     /// セレクタを閉じる
     Close,
 }
@@ -77,6 +79,11 @@ pub(crate) fn parse_clip_selector_ipc_message(msg: &str) -> Option<ClipSelectorI
             .parse::<usize>()
             .ok()
             .map(ClipSelectorIpcAction::RequestFullText)
+    } else if let Some(index_str) = msg.strip_prefix("image:") {
+        index_str
+            .parse::<usize>()
+            .ok()
+            .map(ClipSelectorIpcAction::RequestImagePreview)
     } else {
         None
     }
@@ -102,6 +109,13 @@ pub(crate) fn clip_selector_full_text_script(index: usize, text: &str) -> String
     let text_json = serde_json::Value::String(text.to_string()).to_string();
     let text_arg = escape_json_for_js_single_quoted(&text_json);
     format!("showClipFullText({index}, JSON.parse('{text_arg}'));")
+}
+
+/// 登録画像のホバー表示用プレビューを渡すスクリプトを生成する
+pub(crate) fn clip_selector_image_preview_script(index: usize, data_url: &str) -> String {
+    let url_json = serde_json::Value::String(data_url.to_string()).to_string();
+    let url_arg = escape_json_for_js_single_quoted(&url_json);
+    format!("showClipImagePreview({index}, JSON.parse('{url_arg}'));")
 }
 
 // ======================================================================
@@ -196,6 +210,12 @@ impl ClipSelectorWindow {
                             ClipsEvent::RequestFullText(index).into(),
                         );
                     }
+                    Some(ClipSelectorIpcAction::RequestImagePreview(index)) => {
+                        dispatch::send_app_event(
+                            &proxy_clone,
+                            ClipsEvent::RequestImagePreview(index).into(),
+                        );
+                    }
                     Some(ClipSelectorIpcAction::Close) => {
                         dispatch::send_app_event(&proxy_clone, SelectorEvent::HideClip.into());
                     }
@@ -252,6 +272,18 @@ impl ClipSelectorWindow {
     pub fn show_full_text(&self, index: usize, text: &str) {
         self.lazy
             .evaluate_script(&clip_selector_full_text_script(index, text));
+    }
+
+    /// 登録画像のホバー表示用プレビューを渡す
+    ///
+    /// `WebView` 未生成時は何もしない
+    ///
+    /// # Arguments
+    /// * `index` - 登録クリップのインデックス
+    /// * `data_url` - プレビュー画像の Data URL
+    pub fn show_image_preview(&self, index: usize, data_url: &str) {
+        self.lazy
+            .evaluate_script(&clip_selector_image_preview_script(index, data_url));
     }
 
     /// 登録クリップセレクタが現在表示されているかどうかを確認する
@@ -414,7 +446,7 @@ mod tests {
         assert_eq!(parse_clip_selector_ipc_message("counter-reset:x"), None);
     }
 
-    /// `full:` メッセージからインデックスを復元できるようにすること
+    /// `full:` / `image:` メッセージからインデックスを復元できるようにすること
     #[test]
     fn parse_ipc_request_full_text() {
         assert_eq!(
@@ -423,6 +455,11 @@ mod tests {
         );
         assert_eq!(parse_clip_selector_ipc_message("full:x"), None);
         assert_eq!(parse_clip_selector_ipc_message("full:"), None);
+        assert_eq!(
+            parse_clip_selector_ipc_message("image:7"),
+            Some(ClipSelectorIpcAction::RequestImagePreview(7))
+        );
+        assert_eq!(parse_clip_selector_ipc_message("image:x"), None);
     }
 
     /// 全文スクリプトが引用符・改行・バックスラッシュを含む本文でも文字列リテラルを壊さないようにすること
@@ -433,6 +470,16 @@ mod tests {
         assert!(script.ends_with("'));"));
         assert!(!script.contains('\n'));
         assert!(script.contains(r"it\'s"));
+    }
+
+    /// 画像プレビューのスクリプトへ Data URL をインデックスとともに渡すこと
+    #[test]
+    fn clip_selector_image_preview_script_passes_data_url() {
+        let script = clip_selector_image_preview_script(3, "data:image/jpeg;base64,AAAA");
+        assert_eq!(
+            script,
+            r#"showClipImagePreview(3, JSON.parse('"data:image/jpeg;base64,AAAA"'));"#
+        );
     }
 
     /// 不正なメッセージは `None` を返すようにすること

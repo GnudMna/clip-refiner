@@ -208,7 +208,7 @@
 .panel {
     display: none;
     max-width: var(--content-max-width);
-    animation: panelIn 0.18s ease-out;
+    animation: panelIn 0.08s ease-out;
 }
 
 .panel.active {

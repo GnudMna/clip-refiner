@@ -81,7 +81,7 @@ mod tests {
         assert_eq!(config.hotkeys, HotkeySettings::default());
         assert_eq!(
             config.selector_webview_retention,
-            SelectorWebviewRetention::Keep
+            SelectorWebviewRetention::DisposeAfterIdle
         );
         assert_eq!(
             config.selector_webview_idle_minutes,

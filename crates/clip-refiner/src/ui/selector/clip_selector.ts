@@ -2,6 +2,7 @@
  * 登録クリップセレクター UI (DOM / IPC)
  */
 import { requiredById, requiredChild } from '../shared/dom.ts';
+import { notifyShownAfterPaint } from '../shared/shown_ipc.ts';
 
 import SelectorCommon from './selector_common.ts';
 import { closeSelectorWindow, postIpc } from './selector_ipc.ts';
@@ -37,6 +38,10 @@ const {
     fullTextMessage,
     canRequestFullText,
     fullTextToShow,
+    imagePreviewMessage,
+    needsImagePreview,
+    imagePreviewToShow,
+    keepOnlyImagePreview,
     resolveTemplateToggle,
     counterResetMessage,
     resolveCounterReset,
@@ -63,8 +68,20 @@ const imageHoverPreview = requiredById('image-hover-preview');
 const imageHoverPreviewImg = requiredChild(imageHoverPreview, 'img') as HTMLImageElement;
 const imageHoverPreviewCaption = requiredChild(imageHoverPreview, '.image-hover-preview-caption');
 
-/** 画像ホバープレビューを非表示にする */
+/** ホバー中の画像クリップ (なければ `null`) */
+let imageHoverItem: ClipSelectorItem | null = null;
+/** ホバー中の画像クリップの表示要素 */
+let imageHoverAnchor: HTMLElement | null = null;
+
+/** 画像ホバープレビューを非表示にし、ホバー中の対象を外す */
 function hideImageHoverPreview(): void {
+    imageHoverItem = null;
+    imageHoverAnchor = null;
+    hideImageHoverPreviewElement();
+}
+
+/** 画像ホバープレビューの表示だけを消す */
+function hideImageHoverPreviewElement(): void {
     imageHoverPreview.classList.remove('is-visible');
     imageHoverPreview.setAttribute('aria-hidden', 'true');
     imageHoverPreviewImg.removeAttribute('src');
@@ -91,21 +108,15 @@ function positionImageHoverPreview(): void {
 }
 
 /**
- * 画像クリップのホバープレビューを表示する
+ * ホバー中の画像クリップのプレビューを表示する
+ *
+ * 大きいプレビューが届くまでは一覧のサムネイルを拡大して見せる
  */
-function showImageHoverPreview(
-    item: {
-        kind: string;
-        preview?: string;
-        label: string;
-        hover_preview?: string;
-        thumbnail?: string;
-    },
-    anchorEl: HTMLElement | null
-): void {
-    const src = imagePreviewSource(item);
-    if (!src || item.kind !== 'image' || !anchorEl) {
-        hideImageHoverPreview();
+function renderImageHoverPreview(): void {
+    const item = imageHoverItem;
+    const src = item ? imagePreviewSource(item) : null;
+    if (!item || !src || item.kind !== 'image' || !imageHoverAnchor) {
+        hideImageHoverPreviewElement();
         return;
     }
 
@@ -114,6 +125,35 @@ function showImageHoverPreview(
     imageHoverPreview.setAttribute('aria-hidden', 'false');
     positionImageHoverPreview();
 }
+
+/**
+ * 画像クリップのホバープレビューを表示し、未取得なら Rust へ要求する
+ */
+function showImageHoverPreview(item: ClipSelectorItem, anchorEl: HTMLElement): void {
+    imageHoverItem = item;
+    imageHoverAnchor = anchorEl;
+    if (needsImagePreview(item)) {
+        postIpc(imagePreviewMessage(item.id));
+    }
+    renderImageHoverPreview();
+}
+
+/**
+ * Rust から受け取った画像プレビューを直近の 1 件だけ保持し、ホバー中ならその場で差し替える
+ *
+ * Rust WebView から `window.showClipImagePreview(id, url)` として呼び出す
+ */
+window.showClipImagePreview = (id: number | string, url: unknown) => {
+    const src = imagePreviewToShow(url);
+    if (src === null) {
+        return;
+    }
+    keepOnlyImagePreview(items, String(id), src);
+    if (imageHoverItem && imageHoverItem.id === String(id)) {
+        imageHoverItem.hover_preview = src;
+        renderImageHoverPreview();
+    }
+};
 
 /**
  * サムネイル要素にホバープレビューをバインドする
@@ -232,28 +272,24 @@ function createItem(item: ClipSelectorItem, index: number, query: string): HTMLD
     content.className = 'item-content';
 
     if (isImage) {
-        let previewTarget = null;
+        let previewTarget: HTMLElement;
         if (item.thumbnail) {
             const img = document.createElement('img');
             img.className = 'item-thumbnail';
             img.src = item.thumbnail;
             img.alt = '';
             img.loading = 'lazy';
-            content.appendChild(img);
             previewTarget = img;
         } else {
+            // サムネイルを作れなかった画像も、ホバー時に大きいプレビューを取りに行く
             const placeholder = document.createElement('div');
             placeholder.className = 'item-thumbnail item-thumbnail--placeholder';
             placeholder.textContent = '🖼';
             placeholder.setAttribute('aria-hidden', 'true');
-            content.appendChild(placeholder);
-            if (imagePreviewSource(item)) {
-                previewTarget = placeholder;
-            }
+            previewTarget = placeholder;
         }
-        if (previewTarget) {
-            bindImageHoverPreview(item, previewTarget);
-        }
+        content.appendChild(previewTarget);
+        bindImageHoverPreview(item, previewTarget);
     }
 
     const modeInfo = document.createElement('div');
@@ -634,6 +670,7 @@ const focusInput: ClipSelectorFocusInput = (nextItems) => {
     // 前回表示時の選択を引き継がず、先頭 (空なら登録行) から始める
     applyFilter(items[0]?.id ?? null);
     focusSearchInput(input);
+    notifyShownAfterPaint();
 };
 // Window.focusInput は画面別の型の交差のため、この画面の型だけで代入できない
 window.focusInput = focusInput as Window['focusInput'];

@@ -241,6 +241,60 @@ const ClipSelectorLogic = (function () {
     }
 
     /**
+     * ホバー表示用の画像プレビュー取得 IPC メッセージを組み立てる
+     */
+    function imagePreviewMessage(id: string): string {
+        return 'image:' + id;
+    }
+
+    /**
+     * ホバー表示用の画像プレビューを Rust へ要求する必要があるか
+     *
+     * 一覧には小さいサムネイルだけが届き、大きいプレビューはホバー時に取りに行く
+     */
+    function needsImagePreview(item: ClipSelectorItem): boolean {
+        return item.kind === 'image' && !item.hover_preview;
+    }
+
+    /**
+     * Rust から受け取った画像プレビューを表示に使えるか判定する
+     *
+     * @param url - Rust から受け取った Data URL
+     * @returns 画像の Data URL でない場合は `null`
+     */
+    function imagePreviewToShow(url: unknown): string | null {
+        if (typeof url !== 'string' || !url.startsWith('data:image/')) {
+            return null;
+        }
+        return url;
+    }
+
+    /**
+     * 受け取った画像プレビューを対象の項目だけに保持し、ほかの項目の分は捨てる
+     *
+     * 大きいプレビューは 1 件あたり最大 256 KB あり、ホバーのたびに溜めると
+     * 閉じた後も WebView のメモリに残るため、直近の 1 件だけを持つ
+     *
+     * @returns 対象の項目 (一覧に無ければ `null`)
+     */
+    function keepOnlyImagePreview(
+        items: ClipSelectorItem[],
+        id: string,
+        url: string
+    ): ClipSelectorItem | null {
+        let target: ClipSelectorItem | null = null;
+        for (const item of items) {
+            if (item.id === id) {
+                item.hover_preview = url;
+                target = item;
+            } else if (item.hover_preview !== undefined) {
+                delete item.hover_preview;
+            }
+        }
+        return target;
+    }
+
+    /**
      * 並べ替えボタンを表示するかどうか
      *
      * 検索中は表示順と保存順が一致しないため並べ替えを無効にする
@@ -341,6 +395,10 @@ const ClipSelectorLogic = (function () {
         fullTextMessage,
         canRequestFullText,
         fullTextToShow,
+        imagePreviewMessage,
+        needsImagePreview,
+        imagePreviewToShow,
+        keepOnlyImagePreview,
         resolveTemplateToggle,
         counterResetMessage,
         resolveCounterReset,

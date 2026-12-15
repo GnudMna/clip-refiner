@@ -224,5 +224,6 @@ declare global {
         refreshModes(modeId: string | null, modes: QuickSelectorMode[]): void;
         refreshItems(clips: ClipSelectorItem[]): void;
         showClipFullText(index: number, text: string): void;
+        showClipImagePreview(index: number, url: string): void;
     }
 }

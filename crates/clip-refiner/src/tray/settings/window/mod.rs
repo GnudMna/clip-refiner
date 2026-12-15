@@ -122,10 +122,8 @@ impl SettingsWindow {
         let Some(inner) = inner.as_ref() else {
             return;
         };
-        inner.window().set_visible(true);
-        inner.window().set_focus();
         let script = settings_load_script(snapshot_json, false, false);
-        inner.evaluate_script(&script);
+        inner.show_with_script(&script);
     }
 
     /// 前面へフォーカスを移す
@@ -470,10 +468,11 @@ pub(crate) fn open_settings_window(
     if settings.is_visible() {
         settings.load_snapshot(&snapshot.to_json());
         settings.focus();
+        crate::tray::e2e::signal_ready();
     } else {
+        // E2E の準備完了はページの描画完了を受け取った時点で通知する
         settings.show(event_loop, &snapshot.to_json());
     }
-    crate::tray::e2e::signal_ready();
 }
 
 // ======================================================================

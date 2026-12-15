@@ -53,7 +53,7 @@ body {
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    animation: fadeIn 0.15s ease-out;
+    animation: fadeIn 0.08s ease-out;
 }
 
 @keyframes fadeIn {

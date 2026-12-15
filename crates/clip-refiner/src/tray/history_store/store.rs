@@ -9,6 +9,7 @@ use crate::security::{
     CIPHER_KEY_LEN, ContentFingerprint, SecretString, decrypt_bytes, encrypt_bytes,
     generate_cipher_key, zeroize_cipher_key,
 };
+use crate::tray::menu::format_menu_snippet;
 
 // ======================================================================
 // エラー
@@ -33,6 +34,10 @@ struct EncryptedEntry {
     fingerprint: ContentFingerprint,
     /// `encrypt_bytes` 形式の暗号文 (`nonce || ciphertext`)
     ciphertext: Vec<u8>,
+    /// メニュー表示用スニペット (`format_menu_snippet`) の暗号文
+    ///
+    /// メニューの再構築で本文全体を復号・走査しないよう、追加時に 1 回だけ作る
+    snippet_ciphertext: Vec<u8>,
 }
 
 // ======================================================================
@@ -93,6 +98,24 @@ impl EncryptedHistoryStore {
             })
             .ok()
     }
+
+    /// 指定インデックスのメニュー表示用スニペットを復号して返す
+    ///
+    /// 本文全体ではなく、追加時に作った短いスニペットだけを復号する
+    ///
+    /// # Arguments
+    /// * `index` - ストア内のインデックス (`entry_at` と同じ並び)
+    ///
+    /// # Returns
+    /// * `Option<SecretString>` - 復号成功時は `Some(スニペット)`、範囲外や復号失敗時は `None`
+    pub fn snippet_at(&self, index: usize) -> Option<SecretString> {
+        let entry = self.entries.get(index)?;
+        self.decrypt(&entry.snippet_ciphertext)
+            .inspect_err(|e| {
+                crate::log_error!("{e}");
+            })
+            .ok()
+    }
 }
 
 // ======================================================================
@@ -111,28 +134,20 @@ impl EncryptedHistoryStore {
             return;
         }
 
-        let fingerprint = ContentFingerprint::from_text(text);
-
         // 暗号化に失敗した場合に既存エントリを失わないよう、重複の削除は暗号化後に行う
-        let Some(ciphertext) = self.encrypt(text) else {
+        let Some(entry) = self.seal(text) else {
             return;
         };
 
         if let Some(pos) = self
             .entries
             .iter()
-            .position(|entry| entry.fingerprint == fingerprint)
+            .position(|existing| existing.fingerprint == entry.fingerprint)
         {
             self.entries.remove(pos);
         }
 
-        self.entries.insert(
-            0,
-            EncryptedEntry {
-                fingerprint,
-                ciphertext,
-            },
-        );
+        self.entries.insert(0, entry);
 
         if self.entries.len() > limit {
             self.entries.truncate(limit);
@@ -151,16 +166,11 @@ impl EncryptedHistoryStore {
             return;
         }
 
-        let fingerprint = ContentFingerprint::from_text(text);
-
-        let Some(ciphertext) = self.encrypt(text) else {
+        let Some(entry) = self.seal(text) else {
             return;
         };
 
-        self.entries.push(EncryptedEntry {
-            fingerprint,
-            ciphertext,
-        });
+        self.entries.push(entry);
 
         if self.entries.len() > limit {
             let overflow = self.entries.len() - limit;
@@ -214,20 +224,12 @@ impl EncryptedHistoryStore {
             return;
         }
 
-        let fingerprint = ContentFingerprint::from_text(text);
-
-        let Some(ciphertext) = self.encrypt(text) else {
+        let Some(entry) = self.seal(text) else {
             return;
         };
 
         let index = index.min(self.entries.len());
-        self.entries.insert(
-            index,
-            EncryptedEntry {
-                fingerprint,
-                ciphertext,
-            },
-        );
+        self.entries.insert(index, entry);
 
         if self.entries.len() > limit {
             let overflow = self.entries.len() - limit;
@@ -276,6 +278,23 @@ impl EncryptedHistoryStore {
             .ok()
     }
 
+    /// 平文から指紋・本文・メニュー表示用スニペットを持つ暗号化エントリを作る
+    ///
+    /// # Arguments
+    /// * `text` - 暗号化対象のテキスト
+    ///
+    /// # Returns
+    /// * `Option<EncryptedEntry>` - 成功時はエントリ、暗号化に失敗した場合は `None`
+    fn seal(&self, text: &str) -> Option<EncryptedEntry> {
+        let ciphertext = self.encrypt(text)?;
+        let snippet_ciphertext = self.encrypt(&format_menu_snippet(text))?;
+        Some(EncryptedEntry {
+            fingerprint: ContentFingerprint::from_text(text),
+            ciphertext,
+            snippet_ciphertext,
+        })
+    }
+
     /// 暗号化エントリを復号する
     ///
     /// # Arguments
@@ -284,7 +303,18 @@ impl EncryptedHistoryStore {
     /// # Returns
     /// * `Result<SecretString, HistoryDecryptError>` - 成功時は復号済みテキスト
     fn decrypt_entry(&self, entry: &EncryptedEntry) -> Result<SecretString, HistoryDecryptError> {
-        let plaintext = decrypt_bytes(&self.key, &entry.ciphertext)
+        self.decrypt(&entry.ciphertext)
+    }
+
+    /// `encrypt_bytes` 形式の暗号文を復号する
+    ///
+    /// # Arguments
+    /// * `ciphertext` - 復号対象の暗号文
+    ///
+    /// # Returns
+    /// * `Result<SecretString, HistoryDecryptError>` - 成功時は復号済みテキスト
+    fn decrypt(&self, ciphertext: &[u8]) -> Result<SecretString, HistoryDecryptError> {
+        let plaintext = decrypt_bytes(&self.key, ciphertext)
             .map_err(|e| HistoryDecryptError::Decrypt(format!("{e:#}")))?;
         plaintext_to_secret(plaintext)
     }
@@ -335,7 +365,36 @@ mod tests {
 
         assert_eq!(store.entries.len(), 1);
         assert_ne!(store.entries[0].ciphertext.as_slice(), secret.as_bytes());
+        assert_ne!(
+            store.entries[0].snippet_ciphertext.as_slice(),
+            secret.as_bytes()
+        );
         assert_eq!(store.entry_at(0).as_ref().map(|s| s.as_str()), Some(secret));
+    }
+
+    /// 追加時に作ったメニュー表示用スニペットを本文と同じ並びで返すこと
+    #[test]
+    fn snippet_at_returns_menu_snippet_in_entry_order() {
+        let mut store = EncryptedHistoryStore::new().expect("テスト用履歴ストアの生成に失敗");
+        let long = "あ".repeat(100);
+        store.add(&long, 10);
+        store.add("password=hunter2", 10);
+        store.add("short", 10);
+        // 重複は先頭へ移動し、スニペットも一緒に移る
+        store.add(&long, 10);
+
+        let snippets: Vec<String> = (0..store.len())
+            .filter_map(|i| store.snippet_at(i).map(|s| s.to_string()))
+            .collect();
+        assert_eq!(
+            snippets,
+            vec![
+                format_menu_snippet(&long),
+                "short".to_string(),
+                format_menu_snippet("password=hunter2"),
+            ]
+        );
+        assert!(store.snippet_at(3).is_none());
     }
 
     /// 復号に失敗したエントリは取り出しても削除されないこと

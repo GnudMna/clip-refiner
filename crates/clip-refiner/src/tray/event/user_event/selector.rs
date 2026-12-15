@@ -6,13 +6,12 @@ use super::misc::exit_if_e2e_selector_closed;
 use crate::config::FavoriteMoveDirection;
 use crate::refiner::RefineMode;
 use crate::tray::dispatch;
-use crate::tray::e2e;
 use crate::tray::event::{
     AppEventContext, STALE_CLIP_MESSAGE, StaleClip, apply_refine_once, copy_registered_clip,
     delete_registered_clip, move_favorite_mode, move_registered_clip, refresh_clips_views,
     registered_clip_for_edit, reset_registered_clip_counter, select_auto_refine_mode,
-    set_registered_clip_template, show_registered_clip_full_text, toggle_favorite_mode,
-    update_registered_clip,
+    set_registered_clip_template, show_registered_clip_full_text,
+    show_registered_clip_image_preview, toggle_favorite_mode, update_registered_clip,
 };
 use crate::tray::selector::{
     clip_selector_json, hide_with_retention, quick_selector_current_mode, quick_selector_json,
@@ -69,6 +68,9 @@ pub(super) fn handle_clips(ctx: &mut AppEventContext<'_>, event: ClipsEvent) {
         ClipsEvent::RequestFullText(index) => {
             show_registered_clip_full_text(ctx.state, &ctx.selectors.clip, index);
         }
+        ClipsEvent::RequestImagePreview(index) => {
+            show_registered_clip_image_preview(ctx.state, &ctx.selectors.clip, index);
+        }
         ClipsEvent::RequestEditOpen(index) => handle_clip_edit_open(ctx, index),
         ClipsEvent::RequestEditApply => handle_clip_edit_apply(ctx),
         ClipsEvent::Refresh => {
@@ -115,7 +117,6 @@ fn show_quick_selector(ctx: &mut AppEventContext<'_>) {
         ctx.state.with_config(quick_selector_current_mode),
         &modes_json,
     );
-    e2e::signal_ready();
 }
 
 /// 登録クリップセレクターを表示する
@@ -126,7 +127,6 @@ fn show_clip_selector(ctx: &mut AppEventContext<'_>) {
     *ctx.last_clip_selector_show = Instant::now();
     let clips_json = ctx.state.with_config(clip_selector_json);
     ctx.selectors.clip.show(ctx.event_loop, &clips_json);
-    e2e::signal_ready();
 }
 
 /// 対象の登録クリップが見つからなかった操作を設定ウィンドウへ伝える
