@@ -317,6 +317,29 @@ mod tests {
         );
     }
 
+    /// 自動変換も連続記録も無効なら、Polling でも監視周期で起きず設定ポーリング間隔まで待つこと
+    #[test]
+    fn recv_timeout_is_idle_when_nothing_to_monitor() {
+        let state = Arc::new(test_app_state());
+        state.with_config_mut(|c| {
+            c.monitor_mode = MonitorMode::Polling;
+            c.auto_refine_enabled = false;
+            c.continuous_record_enabled = false;
+            c.interval_ms = 500;
+        });
+        state.monitor_generation.store(1, Ordering::SeqCst);
+
+        let mut monitor = active_monitor(1);
+        monitor.last_poll_at = Instant::now();
+        // リスナの有無にかかわらず短周期で起きない
+        for listener_active in [true, false] {
+            assert_eq!(
+                monitor.recv_timeout(&state, listener_active, CONFIG_POLL_INTERVAL),
+                CONFIG_POLL_INTERVAL
+            );
+        }
+    }
+
     /// 設定が Polling の場合は実効監視モードも Polling となるようにすること
     #[test]
     fn effective_mode_is_polling_when_configured() {

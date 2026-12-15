@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::context::{RefineContext, RefineSkipReason};
 use super::dispatch::Refiner;
 use super::mode::RefineMode;
@@ -54,7 +56,8 @@ pub fn apply_text_pipeline(
         return None;
     }
 
-    let mut current = text.to_string();
+    // 変更があるまで元テキストを借用し、全文のコピーを避ける
+    let mut current = Cow::Borrowed(text);
     let mut changed = false;
 
     for mode in modes {
@@ -68,13 +71,13 @@ pub fn apply_text_pipeline(
             ctx.record_skip(RefineSkipReason::OutputTooLarge);
             return None;
         }
-        if refined.as_ref() != current.as_str() {
-            current = refined.into_owned();
+        if refined.as_ref() != current.as_ref() {
+            current = Cow::Owned(refined.into_owned());
             changed = true;
         }
     }
 
-    changed.then_some(current)
+    changed.then(|| current.into_owned())
 }
 
 // ======================================================================

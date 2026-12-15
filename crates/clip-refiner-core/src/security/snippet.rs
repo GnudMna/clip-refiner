@@ -91,13 +91,16 @@ pub fn format_public_snippet(text: &str, max_chars: usize) -> String {
 }
 
 /// 文字数で切り詰める (`max_chars` 超過時は末尾に `...`)
+///
+/// 長い本文でも全体を数えず、先頭 `max_chars + 1` 文字までだけを走査する
 fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
+    if text.char_indices().nth(max_chars).is_none() {
         return text.to_string();
     }
 
     let keep = max_chars.saturating_sub(3);
-    format!("{}...", text.chars().take(keep).collect::<String>())
+    let end = text.char_indices().nth(keep).map_or(text.len(), |(i, _)| i);
+    format!("{}...", &text[..end])
 }
 
 // ======================================================================
@@ -157,5 +160,14 @@ mod tests {
         let snippet = format_public_snippet(&input, 50);
         assert!(snippet.ends_with("..."));
         assert_eq!(snippet.chars().count(), 50);
+    }
+
+    /// 上限ちょうどの文字数は切り詰めず、上限が 3 文字以下でも省略記号だけにすること
+    #[test]
+    fn format_public_snippet_truncate_boundaries() {
+        let exact = "あ".repeat(50);
+        assert_eq!(format_public_snippet(&exact, 50), exact);
+        assert_eq!(format_public_snippet("abcd", 3), "...");
+        assert_eq!(format_public_snippet("", 3), "");
     }
 }

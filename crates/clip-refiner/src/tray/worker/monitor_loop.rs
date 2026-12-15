@@ -117,7 +117,8 @@ impl MonitorLoopState {
 
     /// コマンド待ちのタイムアウトを計算する
     ///
-    /// 監視世代が未開始または追跡中の世代と不一致の場合は短い間隔で再確認する。Event / 連続記録でリスナが稼働中のときは
+    /// 監視世代が未開始または追跡中の世代と不一致の場合は短い間隔で再確認する。自動変換も連続記録も無効なら
+    /// `idle_timeout` まで待つ。Event / 連続記録でリスナが稼働中のときは
     /// 設定外部変更の安全網ポーリング間隔まで待ち、`ClipboardChanged` / `ConfigFileChanged` で起床する
     /// リスナ未使用時はシーケンストークンの短周期 peek にフォールバックする。
     /// Polling は次の周期まで待つ (監視世代と監視周期の変更は `Wake` で起床する)
@@ -139,6 +140,12 @@ impl MonitorLoopState {
         let snap = state.monitor_snapshot();
         if generation == 0 || self.tracked_generation != generation {
             return Duration::from_millis(100);
+        }
+
+        // 自動変換も連続記録も無効なら監視する処理が無いため、安全網の間隔まで眠る
+        // (有効化すると監視世代が進み、`Wake` で起床する)
+        if !snap.auto_processing_enabled() && !snap.continuous_record_enabled {
+            return idle_timeout;
         }
 
         if snap.continuous_record_enabled

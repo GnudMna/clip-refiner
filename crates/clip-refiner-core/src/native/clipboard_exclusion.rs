@@ -3,6 +3,8 @@
 //! 本文を読む前に呼び、機密データとして除外指定されたコピーを監視対象から外す
 //! 本文 I/O の `OwnedClipboard` (`arboard`) とは同時に `OpenClipboard` しない
 
+use std::sync::OnceLock;
+
 // ======================================================================
 // 定数
 // ======================================================================
@@ -14,6 +16,14 @@ const VIEWER_IGNORE_FORMAT: &str = "Clipboard Viewer Ignore";
 
 /// DWORD 値 0 のとき Windows クリップボード履歴への保存を禁止するフォーマット
 const CAN_INCLUDE_IN_HISTORY_FORMAT: &str = "CanIncludeInClipboardHistory";
+
+// ======================================================================
+// 登録済みフォーマット ID
+// ======================================================================
+/// 登録済みフォーマット ID (セッション中は変わらないため、コピーごとに登録し直さない)
+static EXCLUDE_FROM_MONITOR_ID: OnceLock<u32> = OnceLock::new();
+static VIEWER_IGNORE_ID: OnceLock<u32> = OnceLock::new();
+static CAN_INCLUDE_IN_HISTORY_ID: OnceLock<u32> = OnceLock::new();
 
 // ======================================================================
 // パブリック関数
@@ -31,22 +41,44 @@ const CAN_INCLUDE_IN_HISTORY_FORMAT: &str = "CanIncludeInClipboardHistory";
 /// # Returns
 /// * `bool` - 除外指定がある場合は `true`
 pub(crate) fn is_excluded_from_monitoring() -> bool {
-    use clipboard_win::{is_format_avail, register_format};
+    use clipboard_win::is_format_avail;
 
-    let has_format = |name: &str| register_format(name).is_some_and(|f| is_format_avail(f.get()));
+    let has_format = |cell: &'static OnceLock<u32>, name: &str| {
+        registered_format(cell, name).is_some_and(is_format_avail)
+    };
 
-    if has_format(EXCLUDE_FROM_MONITOR_FORMAT) || has_format(VIEWER_IGNORE_FORMAT) {
+    if has_format(&EXCLUDE_FROM_MONITOR_ID, EXCLUDE_FROM_MONITOR_FORMAT)
+        || has_format(&VIEWER_IGNORE_ID, VIEWER_IGNORE_FORMAT)
+    {
         return true;
     }
 
-    register_format(CAN_INCLUDE_IN_HISTORY_FORMAT)
-        .filter(|f| is_format_avail(f.get()))
-        .is_some_and(|f| history_disallowed(f.get()))
+    registered_format(&CAN_INCLUDE_IN_HISTORY_ID, CAN_INCLUDE_IN_HISTORY_FORMAT)
+        .filter(|&f| is_format_avail(f))
+        .is_some_and(history_disallowed)
 }
 
 // ======================================================================
 // プライベート関数
 // ======================================================================
+/// フォーマット名の ID を返す (初回だけ `RegisterClipboardFormatW` で登録する)
+///
+/// 登録に失敗した場合は覚えず、次回に登録し直す
+///
+/// # Arguments
+/// * `cell` - フォーマットごとの ID の保存先
+/// * `name` - フォーマット名
+///
+/// # Returns
+/// * `Option<u32>` - フォーマット ID。登録に失敗した場合は `None`
+fn registered_format(cell: &'static OnceLock<u32>, name: &str) -> Option<u32> {
+    if let Some(&id) = cell.get() {
+        return Some(id);
+    }
+    let id = clipboard_win::register_format(name)?.get();
+    Some(*cell.get_or_init(|| id))
+}
+
 /// `CanIncludeInClipboardHistory` の DWORD 値が 0 か判定する
 ///
 /// クリップボードを開けない・値を読めない場合は安全側に倒して除外とみなす

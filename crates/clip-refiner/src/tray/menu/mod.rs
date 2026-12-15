@@ -9,9 +9,7 @@ mod sync;
 mod types;
 
 pub use icon::create_window_icon;
-pub(crate) use rebuild::{
-    DYNAMIC_RECORD_MENU_SNIPPET_MAX_CHARS, escape_menu_text, rebuild_toggle_records_submenu,
-};
+pub(crate) use rebuild::{escape_menu_text, format_menu_snippet, rebuild_toggle_records_submenu};
 pub use types::{
     CategoryGroup, ClipsMenu, ContinuousRecordMenu, HistoryMenu, RefineMenu, RegexPresetMenu,
     TrayMenu,

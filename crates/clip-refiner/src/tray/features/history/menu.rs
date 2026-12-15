@@ -3,16 +3,8 @@ use std::sync::Mutex;
 use anyhow::Result;
 use tray_icon::menu::{CheckMenuItem, IsMenuItem, MenuItem, PredefinedMenuItem, Submenu};
 
-use crate::security::format_public_snippet;
-use crate::tray::menu::{
-    DYNAMIC_RECORD_MENU_SNIPPET_MAX_CHARS, HistoryMenu, TrayMenu, rebuild_toggle_records_submenu,
-};
+use crate::tray::menu::{HistoryMenu, TrayMenu, rebuild_toggle_records_submenu};
 use crate::tray::state::{AppState, LockExt};
-
-/// 履歴メニュー表示用にテキストを短縮する
-pub(crate) fn format_history_menu_label(text: &str) -> String {
-    format_public_snippet(text, DYNAMIC_RECORD_MENU_SNIPPET_MAX_CHARS)
-}
 
 // ======================================================================
 // 履歴メニュー
@@ -53,6 +45,8 @@ impl TrayMenu {
 impl TrayMenu {
     /// クリップボード履歴リストの内容を現在の状態に合わせて再構築する
     ///
+    /// 本文は復号せず、追加時に作ったスニペットをラベルにする
+    ///
     /// # Arguments
     /// * `state` - 最新の履歴データを持つアプリケーション状態
     ///
@@ -61,8 +55,8 @@ impl TrayMenu {
     pub fn refresh_history(&self, state: &AppState) -> Result<()> {
         let history_len = state.clipboard_session().history_len();
         let entry_labels = (0..history_len).filter_map(|index| {
-            let text = state.clipboard_session().get_history_entry(index)?;
-            Some((index, format_history_menu_label(&text)))
+            let snippet = state.clipboard_session().get_history_snippet(index)?;
+            Some((index, snippet.to_string()))
         });
 
         let mut records = self.history.records.lock_ignore_poison();
@@ -81,22 +75,22 @@ impl TrayMenu {
 // ======================================================================
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::consts::SENSITIVE_SNIPPET_LABEL;
+    use crate::tray::menu::format_menu_snippet;
     use crate::tray::state::LockExt;
 
     /// 30 文字以下はそのまま返すようにすること
     #[test]
     fn format_history_menu_label_within_limit() {
         let text = "あ".repeat(30);
-        assert_eq!(format_history_menu_label(&text), text);
+        assert_eq!(format_menu_snippet(&text), text);
     }
 
     /// 30 文字超は省略記号付きで 30 文字になるようにすること
     #[test]
     fn format_history_menu_label_truncates() {
         let text = "あ".repeat(35);
-        let label = format_history_menu_label(&text);
+        let label = format_menu_snippet(&text);
         assert!(label.ends_with("..."));
         assert_eq!(label.chars().count(), 30);
     }
@@ -104,7 +98,7 @@ mod tests {
     /// 機密らしい内容はマスクすること
     #[test]
     fn format_history_menu_label_masks_sensitive() {
-        let label = format_history_menu_label("password=hunter2");
+        let label = format_menu_snippet("password=hunter2");
         assert_eq!(label, SENSITIVE_SNIPPET_LABEL);
     }
 

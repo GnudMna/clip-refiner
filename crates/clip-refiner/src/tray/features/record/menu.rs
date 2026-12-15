@@ -3,20 +3,19 @@ use std::sync::Mutex;
 use anyhow::Result;
 use tray_icon::menu::{CheckMenuItem, IsMenuItem, MenuItem, PredefinedMenuItem, Submenu};
 
-use crate::security::format_public_snippet;
-use crate::tray::menu::{
-    ContinuousRecordMenu, DYNAMIC_RECORD_MENU_SNIPPET_MAX_CHARS, TrayMenu,
-    rebuild_toggle_records_submenu,
-};
+use crate::tray::menu::{ContinuousRecordMenu, TrayMenu, rebuild_toggle_records_submenu};
 use crate::tray::state::{AppState, LockExt};
 
-/// 連続記録メニュー表示用にテキストを短縮する
-pub(crate) fn format_record_menu_label(index: usize, text: &str) -> String {
-    format!(
-        "{}. {}",
-        index + 1,
-        format_public_snippet(text, DYNAMIC_RECORD_MENU_SNIPPET_MAX_CHARS)
-    )
+/// 連続記録メニューのラベル (番号付きスニペット) を組み立てる
+///
+/// # Arguments
+/// * `index` - キュー内のインデックス (0 が先頭)
+/// * `snippet` - `format_menu_snippet` で作ったスニペット
+///
+/// # Returns
+/// * `String` - `"<番号>. <スニペット>"` 形式のラベル
+pub(crate) fn format_record_menu_label(index: usize, snippet: &str) -> String {
+    format!("{}. {snippet}", index + 1)
 }
 
 // ======================================================================
@@ -75,10 +74,10 @@ impl TrayMenu {
     pub fn refresh_continuous_record(&self, state: &AppState) -> Result<()> {
         let record_len = state.clipboard_session().continuous_record_len();
         let entry_labels = (0..record_len).filter_map(|index| {
-            let text = state
+            let snippet = state
                 .clipboard_session()
-                .get_continuous_record_entry(index)?;
-            Some((index, format_record_menu_label(index, &text)))
+                .get_continuous_record_snippet(index)?;
+            Some((index, format_record_menu_label(index, &snippet)))
         });
 
         let mut records = self.continuous_record.records.lock_ignore_poison();
@@ -102,20 +101,24 @@ impl TrayMenu {
 mod tests {
     use super::*;
     use crate::consts::SENSITIVE_SNIPPET_LABEL;
+    use crate::tray::menu::format_menu_snippet;
     use crate::tray::state::LockExt;
 
     /// 30 文字以下は番号付きでそのまま返すようにすること
     #[test]
     fn format_record_menu_label_within_limit() {
         let text = "あ".repeat(30);
-        assert_eq!(format_record_menu_label(0, &text), format!("1. {text}"));
+        assert_eq!(
+            format_record_menu_label(0, &format_menu_snippet(&text)),
+            format!("1. {text}")
+        );
     }
 
     /// 30 文字超は本文を省略記号付きの 30 文字に短縮し、番号を付けるようにすること
     #[test]
     fn format_record_menu_label_truncates() {
         let text = "あ".repeat(35);
-        let label = format_record_menu_label(1, &text);
+        let label = format_record_menu_label(1, &format_menu_snippet(&text));
         assert!(label.starts_with("2. "));
         assert!(label.ends_with("..."));
         assert_eq!(label.chars().count(), 33);
@@ -124,7 +127,7 @@ mod tests {
     /// 機密らしい内容はマスクすること
     #[test]
     fn format_record_menu_label_masks_sensitive() {
-        let label = format_record_menu_label(0, "password=hunter2");
+        let label = format_record_menu_label(0, &format_menu_snippet("password=hunter2"));
         assert_eq!(label, format!("1. {SENSITIVE_SNIPPET_LABEL}"));
     }
 

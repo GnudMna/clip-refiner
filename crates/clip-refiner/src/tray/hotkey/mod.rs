@@ -8,16 +8,13 @@ mod register;
 mod resolve;
 pub(crate) mod settings;
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::sync::{Mutex, Once};
 
 use global_hotkey::GlobalHotKeyEvent;
 use tao::event_loop::EventLoopProxy;
 
 use super::dispatch;
-use super::state::{AppEvent, HotkeyEvent};
+use super::state::{AppEvent, HotkeyEvent, LockExt};
 
 #[cfg(any(test, feature = "test-helpers"))]
 pub(crate) use fake::FakeRegistrar;
@@ -26,60 +23,57 @@ pub use register::HotkeyHandler;
 pub(crate) use register::{format_registration_failures, notify_registration_failures};
 
 // ======================================================================
-// 定数
+// イベントの転送先
 // ======================================================================
-/// ホットキー受信の最大待ち時間
+/// ホットキーイベントの転送先 (転送を止めている間は `None`)
 ///
-/// イベントは届いた時点で受け取るため、応答性には影響しない。停止フラグを確認する間隔で、
-/// アイドル時の起床回数と終了時の待ち時間 (最大でこの値) を決める
-pub(crate) const HOTKEY_RECV_TIMEOUT: Duration = Duration::from_millis(500);
+/// `GlobalHotKeyEvent::set_event_handler` はプロセスで 1 回しか設定できないため、
+/// ハンドラは固定し、転送先だけを差し替える
+static HOTKEY_EVENT_TARGET: Mutex<Option<EventLoopProxy<AppEvent>>> = Mutex::new(None);
+
+/// ハンドラの設定を 1 回に限る
+static INSTALL_HOTKEY_EVENT_HANDLER: Once = Once::new();
+
+/// ホットキーイベントを現在の転送先へ送る (転送先が無ければ捨てる)
+fn forward_hotkey_event(event: GlobalHotKeyEvent) {
+    if let Some(proxy) = HOTKEY_EVENT_TARGET.lock_ignore_poison().as_ref() {
+        dispatch::send_app_event(proxy, HotkeyEvent::Received(event).into());
+    }
+}
 
 // ======================================================================
-// リスナー停止制御
+// 転送の停止制御
 // ======================================================================
-/// ホットキーイベントリスナースレッドの停止フラグと join ハンドル
+/// ホットキーイベントの転送を止めるガード
+///
+/// 破棄すると転送先を外し、以降のイベントを捨てる
 pub(crate) struct HotkeyListenerStop {
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+    _private: (),
 }
 
 impl Drop for HotkeyListenerStop {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        *HOTKEY_EVENT_TARGET.lock_ignore_poison() = None;
     }
 }
 
 impl HotkeyHandler {
-    /// ホットキーイベントを受信するためのバックグラウンドスレッドを開始する
+    /// ホットキーイベントをメインのイベントループへ転送し始める
     ///
-    /// 受信したイベントは `proxy` を介してメインのイベントループへ転送される
+    /// イベントは `global-hotkey` のハンドラから直接 `proxy` へ送るため、受信用のスレッドや
+    /// 定期的な起床を持たない
     ///
     /// # Arguments
     /// * `proxy` - UI スレッド (イベントループ) へイベントを送信するためのプロキシ
     ///
     /// # Returns
-    /// * `HotkeyListenerStop` - リスナースレッドの停止制御
+    /// * `HotkeyListenerStop` - 破棄すると転送を止めるガード
     pub fn start_event_listener(proxy: EventLoopProxy<AppEvent>) -> HotkeyListenerStop {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_for_thread = Arc::clone(&stop);
-        let thread = thread::spawn(move || {
-            let receiver = GlobalHotKeyEvent::receiver();
-            while !stop_for_thread.load(Ordering::Relaxed) {
-                if let Ok(event) = receiver.recv_timeout(HOTKEY_RECV_TIMEOUT) {
-                    dispatch::send_app_event(&proxy, HotkeyEvent::Received(event).into());
-                    while let Ok(event) = receiver.try_recv() {
-                        dispatch::send_app_event(&proxy, HotkeyEvent::Received(event).into());
-                    }
-                }
-            }
+        *HOTKEY_EVENT_TARGET.lock_ignore_poison() = Some(proxy);
+        INSTALL_HOTKEY_EVENT_HANDLER.call_once(|| {
+            GlobalHotKeyEvent::set_event_handler(Some(forward_hotkey_event));
         });
-        HotkeyListenerStop {
-            stop,
-            thread: Some(thread),
-        }
+        HotkeyListenerStop { _private: () }
     }
 }
 
