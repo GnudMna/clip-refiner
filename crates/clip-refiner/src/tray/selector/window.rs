@@ -15,9 +15,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_PROCESS_FAILED_KIND,
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, ICoreWebView2_19,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, ICoreWebView2_3, ICoreWebView2_19,
 };
-use webview2_com::ProcessFailedEventHandler;
+use webview2_com::{ProcessFailedEventHandler, TrySuspendCompletedHandler};
 use windows::core::Interface;
 use wry::{
     NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
@@ -238,6 +238,57 @@ fn apply_memory_usage_level(webview: &WebView, visible: bool) {
 }
 
 // ======================================================================
+// 非表示中の停止
+// ======================================================================
+/// 非表示にした `WebView` の描画とスクリプト実行を止める
+///
+/// `WebView` 自体を非表示にしたうえで `TrySuspend` を要求し、描画プロセスのタイマーや
+/// 描画を止めてメモリを解放しやすくする。対応しない古いランタイム
+/// (`ICoreWebView2_3` 未実装) では非表示化だけを行う
+///
+/// # Arguments
+/// * `webview` - 対象の `WebView`
+fn suspend_hidden_webview(webview: &WebView) {
+    if let Err(err) = webview.set_visible(false) {
+        crate::log_debug!("WebView を非表示にできません: {err}");
+        return;
+    }
+    let Ok(webview) = webview.webview().cast::<ICoreWebView2_3>() else {
+        return;
+    };
+    let handler = TrySuspendCompletedHandler::create(Box::new(|result, suspended| {
+        if let Err(err) = result {
+            crate::log_debug!("WebView を一時停止できません: {err}");
+        } else if !suspended {
+            crate::log_debug!("WebView の一時停止が見送られました");
+        }
+        Ok(())
+    }));
+    // SAFETY: `webview` は生存中の `WebView` から取得した COM 参照で、`handler` は呼び出し中に生存する
+    if let Err(err) = unsafe { webview.TrySuspend(&handler) } {
+        crate::log_debug!("WebView の一時停止を要求できません: {err}");
+    }
+}
+
+/// 一時停止した `WebView` を再開して表示する
+///
+/// 停止していない場合も `Resume` は何もしないため、常に呼んでよい
+///
+/// # Arguments
+/// * `webview` - 対象の `WebView`
+fn resume_webview(webview: &WebView) {
+    if let Ok(core) = webview.webview().cast::<ICoreWebView2_3>() {
+        // SAFETY: `core` は生存中の `WebView` から取得した COM 参照
+        if let Err(err) = unsafe { core.Resume() } {
+            crate::log_debug!("WebView を再開できません: {err}");
+        }
+    }
+    if let Err(err) = webview.set_visible(true) {
+        crate::log_debug!("WebView を表示できません: {err}");
+    }
+}
+
+// ======================================================================
 // WebView ウィンドウ
 // ======================================================================
 /// `WebView` 構築時の表示オプション
@@ -433,8 +484,8 @@ impl WebSelectorWindow {
 
     /// ウィンドウを表示し、JavaScript を実行する
     ///
-    /// 表示の前にメモリ使用レベルを通常へ戻す。初回は構築の開始時刻、以降は呼び出し時刻を
-    /// 起点に、ページの描画完了までの時間を計測する
+    /// 表示の前に一時停止を解き、メモリ使用レベルを通常へ戻す。初回は構築の開始時刻、
+    /// 以降は呼び出し時刻を起点に、ページの描画完了までの時間を計測する
     ///
     /// # Arguments
     /// * `script` - 表示直後に実行する JavaScript
@@ -446,6 +497,7 @@ impl WebSelectorWindow {
             Instant::now()
         };
         self.show_timing.start(started, cold);
+        resume_webview(&self.webview);
         apply_memory_usage_level(&self.webview, true);
         self.window.set_visible(true);
         self.window.set_focus();
@@ -454,13 +506,14 @@ impl WebSelectorWindow {
 
     /// ウィンドウを非表示にする (`WebView` は保持する)
     ///
-    /// 非表示のあいだはメモリ使用レベルを低にする
+    /// 非表示のあいだはメモリ使用レベルを低にし、`WebView` を一時停止する
     ///
     /// # Arguments
     /// * `self` - 自身
     pub fn hide(&self) {
         self.window.set_visible(false);
         apply_memory_usage_level(&self.webview, false);
+        suspend_hidden_webview(&self.webview);
     }
 
     /// JavaScript を実行する

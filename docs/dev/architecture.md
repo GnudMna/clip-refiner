@@ -305,7 +305,7 @@ flowchart TB
 
 クイックセレクター・登録クリップセレクター・設定ウィンドウの各 `WebView` と画面 OCR オーバーレイは起動時には生成せず、初回表示時に作成する。起動時は空シェル (`SettingsWindow::new_shell`・`init_quick_selector` など) のみ保持する。
 
-- **セレクターの保持:** 非表示後の扱いは `selector_webview_retention` で選べる (`Keep` 既定で保持、`DisposeOnHide` で非表示時破棄、`DisposeAfterIdle` で N 分アイドル後に破棄)。非表示は `hide_with_retention`、方針変更後の同期と期限到来破棄は毎ループの `sync_selector_retention`、アイドル起床は `apply_idle_control_flow` (`ControlFlow::WaitUntil`) が担う
+- **セレクターの保持:** 非表示後の扱いは `selector_webview_retention` で選べる (`Keep` で保持、`DisposeOnHide` で非表示時破棄、既定の `DisposeAfterIdle` で N 分アイドル後に破棄)。保持中の非表示 `WebView` は `SetIsVisible(false)` と `TrySuspend` で描画とスクリプトを止め、表示時に `Resume` する。非表示は `hide_with_retention`、方針変更後の同期と期限到来破棄は毎ループの `sync_selector_retention`、アイドル起床は `apply_idle_control_flow` (`ControlFlow::WaitUntil`) が担う
 - **非表示中のメモリ使用レベル:** 保持しているセレクターは `WebSelectorWindow::hide` で `WebView2` のメモリ使用レベルを低 (`SetMemoryUsageTargetLevel`) にし、`show_with_script` で表示の前に通常へ戻す。`ICoreWebView2_19` を持たない古いランタイムでは切り替えない
 - **設定ウィンドウと OCR オーバーレイ:** 非表示時に破棄する (アイドル時の RSS 削減)。OCR オーバーレイの破棄は `OcrEvent::DisposeOverlay` を経由する
 - **`WebView2` の環境の共有:** 全 `WebView` が `%TEMP%\ClipRefiner-WebView2` を共有し、browser / GPU プロセスを 1 組にまとめる (同時に表示しても増えるのは描画プロセスだけ)。同じディレクトリの環境は起動オプションが一致しないと作れないため、`WebView` ごとにブラウザ引数を変えない。直前プロセスのロックで退避用の `pid-*` へ切り替えたら、以降の `WebView` も同じ退避先で作る
