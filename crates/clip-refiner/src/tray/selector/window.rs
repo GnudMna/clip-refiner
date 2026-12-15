@@ -291,6 +291,11 @@ fn resume_webview(webview: &WebView) {
 // ======================================================================
 // WebView ウィンドウ
 // ======================================================================
+/// 不透明ウィンドウで、ページの描画前に見える背景色 (UI の `--bg-color` と一致させる)
+///
+/// 既定の白のままだと、表示直後に白い画面が一瞬見える
+const OPAQUE_BACKGROUND_COLOR: (u8, u8, u8, u8) = (0x25, 0x25, 0x2b, 0xff);
+
 /// `WebView` 構築時の表示オプション
 #[derive(Clone, Copy)]
 pub(crate) struct WebViewWindowOptions {
@@ -467,11 +472,13 @@ impl WebSelectorWindow {
                 );
                 false
             });
-        if options.transparent {
-            builder = builder
+        builder = if options.transparent {
+            builder
                 .with_transparent(true)
-                .with_background_color((0, 0, 0, 0));
-        }
+                .with_background_color((0, 0, 0, 0))
+        } else {
+            builder.with_background_color(OPAQUE_BACKGROUND_COLOR)
+        };
         if let Some(args) = crate::tray::e2e::additional_browser_args() {
             builder = builder.with_additional_browser_args(args);
         }

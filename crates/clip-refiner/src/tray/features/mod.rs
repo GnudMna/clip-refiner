@@ -18,7 +18,7 @@ pub(crate) use clips::{
     STALE_CLIP_MESSAGE, StaleClip, copy_registered_clip, delete_registered_clip,
     handle_clips_event, move_registered_clip, refresh_clips_views, registered_clip_for_edit,
     reset_registered_clip_counter, set_registered_clip_template, show_registered_clip_full_text,
-    update_registered_clip,
+    show_registered_clip_image_preview, update_registered_clip,
 };
 pub(crate) use history::handle_history_event;
 pub(crate) use record::{

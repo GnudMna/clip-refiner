@@ -5,7 +5,9 @@ use crate::security::SecretString;
 use crate::tray::dispatch;
 use crate::tray::menu::TrayMenu;
 use crate::tray::notify::{NotificationCategory, show_category_notification};
-use crate::tray::selector::{ClipSelectorWindow, clip_hover_text, clip_selector_json};
+use crate::tray::selector::{
+    ClipSelectorWindow, clip_hover_text, clip_image_hover_preview, clip_selector_json,
+};
 use crate::tray::state::{AppState, ClipEditRequest, ClipRef, LockExt};
 use crate::tray::worker::{ClipboardCommand, ClipboardWorkerHandle};
 
@@ -85,6 +87,19 @@ pub(crate) fn show_registered_clip_full_text(
     };
     if let Some(hover_text) = clip_hover_text(&text) {
         clip_selector.show_full_text(index, &hover_text);
+    }
+}
+
+/// 登録画像のホバー表示用プレビューをセレクターへ渡す
+///
+/// 画像でない・復号できない・サイズ上限を超える場合は何もしない (一覧のサムネイル表示のまま)
+pub(crate) fn show_registered_clip_image_preview(
+    state: &Arc<AppState>,
+    clip_selector: &ClipSelectorWindow,
+    index: usize,
+) {
+    if let Some(preview) = state.with_config(|c| clip_image_hover_preview(c, index)) {
+        clip_selector.show_image_preview(index, &preview);
     }
 }
 

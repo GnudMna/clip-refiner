@@ -161,6 +161,8 @@ pub enum ClipsEvent {
     RequestResetCounter(ClipRef),
     /// 登録クリップセレクターのホバー表示用に本文の全文を返す要求
     RequestFullText(usize),
+    /// 登録クリップセレクターのホバー表示用に画像のプレビューを返す要求
+    RequestImagePreview(usize),
     /// 設定ウィンドウの編集用に本文の全文を返す要求
     RequestEditOpen(ClipRef),
     /// 設定ウィンドウから預かった編集内容の保存要求

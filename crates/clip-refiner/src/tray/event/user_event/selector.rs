@@ -10,8 +10,8 @@ use crate::tray::event::{
     AppEventContext, STALE_CLIP_MESSAGE, StaleClip, apply_refine_once, copy_registered_clip,
     delete_registered_clip, move_favorite_mode, move_registered_clip, refresh_clips_views,
     registered_clip_for_edit, reset_registered_clip_counter, select_auto_refine_mode,
-    set_registered_clip_template, show_registered_clip_full_text, toggle_favorite_mode,
-    update_registered_clip,
+    set_registered_clip_template, show_registered_clip_full_text,
+    show_registered_clip_image_preview, toggle_favorite_mode, update_registered_clip,
 };
 use crate::tray::selector::{
     clip_selector_json, hide_with_retention, quick_selector_current_mode, quick_selector_json,
@@ -67,6 +67,9 @@ pub(super) fn handle_clips(ctx: &mut AppEventContext<'_>, event: ClipsEvent) {
         ClipsEvent::RequestResetCounter(index) => handle_clip_reset_counter(ctx, index),
         ClipsEvent::RequestFullText(index) => {
             show_registered_clip_full_text(ctx.state, &ctx.selectors.clip, index);
+        }
+        ClipsEvent::RequestImagePreview(index) => {
+            show_registered_clip_image_preview(ctx.state, &ctx.selectors.clip, index);
         }
         ClipsEvent::RequestEditOpen(index) => handle_clip_edit_open(ctx, index),
         ClipsEvent::RequestEditApply => handle_clip_edit_apply(ctx),

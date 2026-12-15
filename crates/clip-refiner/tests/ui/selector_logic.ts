@@ -696,6 +696,49 @@ test('clip_full_text_hover', () => {
     );
 });
 
+/** 画像のホバープレビューは未取得のときだけ要求し、画像の Data URL だけを表示すること */
+test('clip_image_hover_preview', () => {
+    assert.equal(ClipSelectorLogic.imagePreviewMessage('2'), 'image:2');
+    // 未取得の画像だけ要求する (テキストと取得済みの画像は要求しない)
+    assert.equal(ClipSelectorLogic.needsImagePreview({ id: '0', label: 'a', kind: 'image' }), true);
+    assert.equal(
+        ClipSelectorLogic.needsImagePreview({
+            id: '0',
+            label: 'a',
+            kind: 'image',
+            hover_preview: 'data:image/jpeg;base64,AA',
+        }),
+        false
+    );
+    assert.equal(ClipSelectorLogic.needsImagePreview({ id: '1', label: 'b', kind: 'text' }), false);
+    // 画像の Data URL 以外は表示しない
+    assert.equal(
+        ClipSelectorLogic.imagePreviewToShow('data:image/jpeg;base64,AA'),
+        'data:image/jpeg;base64,AA'
+    );
+    assert.equal(ClipSelectorLogic.imagePreviewToShow('https://example.com/a.png'), null);
+    assert.equal(ClipSelectorLogic.imagePreviewToShow(null), null);
+});
+
+/** 受け取った画像プレビューは対象の項目だけに残し、ほかの項目の分を捨てること */
+test('clip_image_hover_preview_keeps_only_latest', () => {
+    const items: ClipSelectorItem[] = [
+        { id: '0', label: 'a', kind: 'image', hover_preview: 'data:image/jpeg;base64,old' },
+        { id: '1', label: 'b', kind: 'image' },
+        { id: '2', label: 'c', kind: 'text' },
+    ];
+    const target = ClipSelectorLogic.keepOnlyImagePreview(items, '1', 'data:image/jpeg;base64,new');
+    assert.equal(target, items[1]);
+    assert.equal(items[0]?.hover_preview, undefined);
+    assert.equal(items[1]?.hover_preview, 'data:image/jpeg;base64,new');
+    // 一覧に無い id では何も保持せず、既存の分は捨てる
+    assert.equal(
+        ClipSelectorLogic.keepOnlyImagePreview(items, '9', 'data:image/jpeg;base64,x'),
+        null
+    );
+    assert.equal(items[1]?.hover_preview, undefined);
+});
+
 /** 並べ替えの移動先を検索中・登録行・端を除いて求められること */
 test('clip_move_target_index', () => {
     assert.equal(ClipSelectorLogic.canReorder(''), true);

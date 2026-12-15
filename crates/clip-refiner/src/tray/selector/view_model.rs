@@ -116,13 +116,13 @@ pub(crate) fn clip_hover_text(text: &str) -> Option<String> {
 // 画像プレビューのキャッシュ
 // ======================================================================
 
-/// 登録画像 1 枚分のセレクター表示用プレビュー
+/// 登録画像 1 枚分のセレクター一覧用プレビュー
 ///
-/// サイズ上限を超えて作れなかったものは `None` のまま保持する
+/// サイズ上限を超えて作れなかったものは `None` のまま保持する。ホバー用の大きいプレビューは
+/// 一覧に含めず、ホバー時に `clip_image_hover_preview` で作る
 #[derive(Clone)]
 struct ImagePreviews {
     thumbnail: Option<String>,
-    hover_preview: Option<String>,
 }
 
 /// 登録画像ファイル名をキーとするプレビューのキャッシュ
@@ -177,14 +177,9 @@ fn clip_selector_item(
     });
 
     if let Some(file) = clip.image_file.as_deref()
-        && let Some(previews) = image_previews(config, index, file)
+        && let Some(thumbnail) = image_previews(config, index, file).and_then(|p| p.thumbnail)
     {
-        if let Some(thumbnail) = previews.thumbnail {
-            value["thumbnail"] = serde_json::Value::String(thumbnail);
-        }
-        if let Some(hover_preview) = previews.hover_preview {
-            value["hover_preview"] = serde_json::Value::String(hover_preview);
-        }
+        value["thumbnail"] = serde_json::Value::String(thumbnail);
     }
 
     value
@@ -210,17 +205,73 @@ fn image_previews(config: &AppConfig, index: usize, file: &str) -> Option<ImageP
             consts::SELECTOR_IMAGE_PREVIEW_MAX_DIMENSION,
             consts::MAX_SELECTOR_IMAGE_PREVIEW_BYTES,
         ),
-        hover_preview: encode_image_preview_data_url(
-            &image,
-            consts::SELECTOR_IMAGE_HOVER_PREVIEW_MAX_DIMENSION,
-            consts::MAX_SELECTOR_IMAGE_HOVER_PREVIEW_BYTES,
-        ),
     };
     PREVIEW_CACHE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(file.to_string(), previews.clone());
     Some(previews)
+}
+
+/// ホバー表示用プレビューのキャッシュ項目 (画像ファイル名と、作れなかった場合は `None` のプレビュー)
+type HoverPreviewEntry = (String, Option<String>);
+
+/// 直近にホバー表示した画像のプレビュー
+///
+/// 同じ画像へのホバーを繰り返したときに復号・縮小をやり直さない。全件分は保持しない
+static HOVER_PREVIEW_CACHE: LazyLock<Mutex<Option<HoverPreviewEntry>>> =
+    LazyLock::new(Mutex::default);
+
+/// 登録画像のホバー表示用プレビューを返す
+///
+/// 一覧には含めず、ホバーされたときだけ作る。直近 1 件分だけキャッシュする
+///
+/// # Arguments
+/// * `config` - 参照する設定
+/// * `index` - 登録クリップのインデックス
+///
+/// # Returns
+/// * `Option<String>` - JPEG Data URL。画像でない・復号できない・サイズ上限を超える場合は `None`
+pub(crate) fn clip_image_hover_preview(config: &AppConfig, index: usize) -> Option<String> {
+    let file = config.clips.get(index)?.image_file.as_deref()?;
+    cached_hover_preview(&HOVER_PREVIEW_CACHE, file, || {
+        let image = registered_image(config, index)?;
+        Some(encode_image_preview_data_url(
+            &image,
+            consts::SELECTOR_IMAGE_HOVER_PREVIEW_MAX_DIMENSION,
+            consts::MAX_SELECTOR_IMAGE_HOVER_PREVIEW_BYTES,
+        ))
+    })
+}
+
+/// 直近 1 件のキャッシュからホバー表示用プレビューを返し、別の画像なら作って入れ替える
+///
+/// # Arguments
+/// * `cache` - 直近 1 件のキャッシュ
+/// * `file` - 画像ファイル名
+/// * `make` - プレビューを作る処理。画像を読めない場合は `None` を返し、キャッシュしない
+///
+/// # Returns
+/// * `Option<String>` - JPEG Data URL。作れない場合は `None`
+fn cached_hover_preview(
+    cache: &Mutex<Option<HoverPreviewEntry>>,
+    file: &str,
+    make: impl FnOnce() -> Option<Option<String>>,
+) -> Option<String> {
+    if let Some((cached_file, preview)) = cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        && cached_file == file
+    {
+        return preview.clone();
+    }
+
+    // 復号と縮小は重いため、ロックを手放してから行う
+    let preview = make()?;
+    *cache.lock().unwrap_or_else(PoisonError::into_inner) =
+        Some((file.to_string(), preview.clone()));
+    preview
 }
 
 /// 指定インデックスの登録画像を表示用画像へ変換する
@@ -364,7 +415,6 @@ mod tests {
     fn preview_cache_retains_only_live_files() {
         let previews = ImagePreviews {
             thumbnail: Some("t".to_string()),
-            hover_preview: None,
         };
         let mut cache = PreviewCache::default();
         cache.insert("a.enc".to_string(), previews.clone());
@@ -391,5 +441,50 @@ mod tests {
                 .expect("thumbnail");
 
         assert!(data_url.starts_with("data:image/jpeg;base64,"));
+    }
+
+    /// 同じ画像へのホバーはキャッシュを使い、別の画像では作り直して入れ替えること
+    #[test]
+    fn hover_preview_cache_keeps_only_latest_file() {
+        let cache = Mutex::default();
+        let calls = std::cell::Cell::new(0);
+        let make = |url: &str| {
+            calls.set(calls.get() + 1);
+            Some(Some(url.to_string()))
+        };
+
+        // 初回は作り、同じ画像の再ホバーでは作らない
+        assert_eq!(
+            cached_hover_preview(&cache, "a.enc", || make("a")).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            cached_hover_preview(&cache, "a.enc", || make("x")).as_deref(),
+            Some("a")
+        );
+        assert_eq!(calls.get(), 1);
+
+        // 別の画像で入れ替わり、元の画像は再び作り直す
+        assert_eq!(
+            cached_hover_preview(&cache, "b.enc", || make("b")).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            cached_hover_preview(&cache, "a.enc", || make("a2")).as_deref(),
+            Some("a2")
+        );
+        assert_eq!(calls.get(), 3);
+    }
+
+    /// 画像を読めない場合はキャッシュせず、次のホバーで作り直すこと
+    #[test]
+    fn hover_preview_cache_skips_unreadable_image() {
+        let cache = Mutex::default();
+
+        assert_eq!(cached_hover_preview(&cache, "a.enc", || None), None);
+        assert_eq!(
+            cached_hover_preview(&cache, "a.enc", || Some(Some("a".to_string()))).as_deref(),
+            Some("a")
+        );
     }
 }

@@ -19,8 +19,9 @@ use crate::config::{AppConfig, MonitorMode, RegexSettings, SelectorWebviewRetent
 use crate::refiner::RefineMode;
 use crate::test_helpers::run_typescript_check;
 use crate::tray::selector::{
-    clip_selector_focus_script, clip_selector_json, clip_selector_refresh_script,
-    quick_selector_focus_script, quick_selector_json, quick_selector_refresh_script,
+    clip_selector_focus_script, clip_selector_image_preview_script, clip_selector_json,
+    clip_selector_refresh_script, quick_selector_focus_script, quick_selector_json,
+    quick_selector_refresh_script,
 };
 use crate::tray::state::RegexPreviewRequest;
 
@@ -258,6 +259,10 @@ fn rust_to_js_calls(config: &AppConfig) -> Vec<String> {
         clip_selector_refresh_script(&selector_clips_json)
     ));
     calls.push("window.showClipFullText(0, 'hello');".to_string());
+    calls.push(format!(
+        "window.{}",
+        clip_selector_image_preview_script(0, "data:image/jpeg;base64,AA")
+    ));
 
     calls
 }
