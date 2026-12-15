@@ -1,8 +1,8 @@
 # テストと品質チェック
 
-テストの実行方法と構成、テスト用ヘルパー、E2E・プロパティテスト・ファジング・ベンチマーク、品質チェック一式 (`check.ps1`) をまとめる。環境の準備は [setup.md](setup.md) を参照。
+テストの実行方法、品質チェック一式 (`check.ps1`)、テストの構成とテスト用ヘルパー、E2E・プロパティテスト・ファジング・性能計測、静的検査・カバレッジ・Git フックをまとめる。環境の準備は [setup.md](setup.md) を参照。
 
-日常の変更では [テストの実行](#テストの実行) と [品質チェック](#品質チェック) を、テストを書くときは [テストの構成](#テストの構成) と [テスト用ヘルパー](#テスト用ヘルパー-test_helpers) を参照する。[プロパティテスト](#プロパティテスト-proptest)・[ファジング](#ファジング-cargo-fuzz)・[ベンチマーク](#ベンチマーク-criterion) は変換を追加・変更したときに使う。
+日常の変更では [テストの実行](#テストの実行) と [品質チェック](#品質チェック) を、テストを書くときは [テストの構成](#テストの構成) と [テスト用ヘルパー](#テスト用ヘルパー-test_helpers) を参照する。[プロパティテスト](#プロパティテスト-proptest)・[ファジング](#ファジング-cargo-fuzz)・[性能計測](#性能計測) は変換や表示まわりを追加・変更したときに使う。
 
 ## テストの実行
 
@@ -27,9 +27,72 @@ cargo test -p clip-refiner-core --no-default-features --all-targets --features t
 cargo doc -p clip-refiner-core --no-deps --open
 ```
 
-UI の TypeScript (`crates/clip-refiner/src/ui/`) を変更したら `pnpm run build:ui` でバンドルを再生成し、`*.bundle.js` も同じコミットに含める。再生成を忘れると `cargo test` の `ui_bundle` (`tests/flow/ui_bundle.rs`) が失敗する ([TypeScript リンター](#typescript-リンター-eslint--prettier))。
-
 UI ロジックテストと Rust ↔ JS の型テスト (`webview_contract_tests`) は Node.js 未インストール時 (型テストは `pnpm install --frozen-lockfile` 未実行で TypeScript が無いときも) にスキップする (`note:` を出力)。`check.ps1` は Node.js を検証し `CLIP_REFINER_REQUIRE_NODE=1` で必須化する。意図的にスキップする場合は `CLIP_REFINER_SKIP_NODE_TESTS=1` を設定する。
+
+### UI バンドルの再生成
+
+UI の TypeScript (`crates/clip-refiner/src/ui/`) を変更したら `pnpm run build:ui` でバンドルを再生成し、`*.bundle.js` も同じコミットに含める。
+
+設定画面とセレクターの UI は ESM (`import`/`export`) に分割し、`pnpm run build:ui` (`scripts/common/build-ui.ts` / esbuild) で IIFE バンドル (`settings.bundle.js` / `quick_selector.bundle.js` / `clip_selector.bundle.js`) にまとめる。Rust は生成物を `include_str!` で埋め込むため、バンドルはリポジトリにコミットし、`cargo build` 単体では Node.js を要求しない。ソースだけ更新してバンドルを忘れる事故は 2 段で防ぐ。
+
+1. バンドル先頭に入力ファイル一覧 (`build-ui.ts` 自身を含む) と SHA-256 を刻み、`cargo test` の `flow/ui_bundle.rs` が Node.js なしで再計算して照合する
+2. `check.ps1` の `pnpm run build:ui:check` が作業ツリーを書き換えずに再生成し、コミット済みバンドルとバイト比較する (手編集や esbuild の版差も検出する)
+
+UI のファイル構成と `innerHTML` の扱いは [アーキテクチャ](architecture.md#webview-ui-srcui) を参照。
+
+## 品質チェック
+
+`scripts/windows/check.ps1` で品質チェック一式を実行する。コード整形だけなら `scripts/windows/format.ps1` で rustfmt と Prettier を適用し、markdownlint で自動修正できる Markdown の違反を直す。
+
+```powershell
+./scripts/windows/check.ps1
+./scripts/windows/format.ps1
+# WebView E2E のみスキップする場合 (どちらも同じ。pre-push は -SkipE2E を指定する)
+./scripts/windows/check.ps1 -SkipE2E
+# 基準ブランチ (develop など) との差分に関係するレーンだけを実行する (作業中の素早い確認用)
+./scripts/windows/check.ps1 -Quick
+$env:CLIP_REFINER_SKIP_E2E = '1'; ./scripts/windows/check.ps1
+# テストをカバレッジ計測付きで実行する場合 (cargo-llvm-cov)
+./scripts/windows/check.ps1 -Coverage
+# または
+$env:CLIP_REFINER_COVERAGE = '1'; ./scripts/windows/check.ps1
+```
+
+`check.ps1` は Node.js の確認と `pnpm install --frozen-lockfile` (依存が変わったときだけ) を先に済ませ、続けて supply レーン (整形検証・cargo deny)・rust レーン (clippy・rustdoc・テスト)・pnpm レーンを並列に実行する。レーン内は上から順に実行して最初の失敗で止まる。1 つのレーンが失敗しても、他は最後まで実行し、全レーンの終了後に失敗したレーンを報告する。出力は行頭に `[supply]` / `[rust]` / `[pnpm]` を付けて混在表示する。clippy・rustdoc・テストの cargo は `target` のロックを取り合うため rust レーンにまとめ、`target` を使わない整形検証と cargo deny (advisory DB の取得で待つ) は supply レーンに分けている。並列実行の共通処理は `scripts/common/parallel.ps1`。
+
+| 順 | レーン | 内容 | 相当するコマンド |
+| :--- | :--- | :--- | :--- |
+| 1 | 先行 | Node.js の確認 (`CLIP_REFINER_REQUIRE_NODE=1` を設定) と依存のインストール | `pnpm install --frozen-lockfile` |
+| 2 | supply | Rust の整形検証 | `cargo fmt --check` |
+| 3 | rust | Clippy (アプリ全体 + core の feature なし) | `cargo clippy --all-targets --features test-helpers -- -D warnings` ほか |
+| 4 | rust | rustdoc (壊れた intra-doc リンクなどの警告をエラー扱い。core の feature なしを含む) | `RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --features test-helpers` ほか |
+| 5 | supply | サプライチェーン監査 | `cargo deny check` |
+| 6 | rust | テスト (doctest 含む。`-Coverage` 時は `cargo llvm-cov`。`cargo-nextest` があれば doctest 以外をそれで実行) | `cargo test --all-targets --features test-helpers` ほか |
+| 7 | pnpm | npm パッケージ依存の脆弱性監査 (high 以上で失敗。low / moderate は許容) | `pnpm run audit:deps` |
+| 8 | pnpm | UI バンドルの最新性・ESLint・Prettier・TypeScript 型チェック・未使用 export・UI のカバレッジの下限 | `pnpm run build:ui:check` / `pnpm run lint` / `pnpm run format:check` / `pnpm run typecheck` / `pnpm run knip` / `pnpm run test:ui:coverage` |
+| 9 | pnpm | markdownlint | `pnpm run lint:md` |
+| 10 | 後続 | WebView E2E (`-SkipE2E` / `CLIP_REFINER_SKIP_E2E=1` / GUI セッションなしでスキップ) | `cargo build --all-targets --features test-helpers` → `pnpm run test:e2e` |
+
+E2E 用のビルドは対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする (`-p clip-refiner` だけでは dev-dependencies の feature が統合されず、毎回再コンパイルになる)。テスト・E2E 用ビルド・カバレッジの cargo は、リンカーがライブラリを開けない一過性の失敗 (`LNK1104`。並列リンク中にウイルス対策ソフトのスキャンと競合して起きると推定) のときだけ 1 回再実行する。並列化と再実行の判定のため出力を行単位で中継するので、cargo の進捗バーと色は出ない。
+
+`-Quick` は基準ブランチ (`origin/develop`、なければ `develop` / `main`) との分岐点以降の変更 (コミット済み・作業ツリー・未追跡) から、実行するレーンを絞る。判定は `scripts/common/changed-files.ps1` にある。
+
+| 変更の内容 | 実行するもの |
+| :--- | :--- |
+| `e2e/`、`package.json`、ESLint・Prettier などの設定、`scripts/common/*.ts` だけ | pnpm レーン (+ アプリ・E2E に関われば E2E) |
+| `.rs`、`Cargo.*`、`deny.toml`、`clippy.toml`、`rustfmt.toml`、`about.toml`、`rust-toolchain.toml`、`.cargo/` だけ | supply・rust レーン (E2E はアプリ本体 `crates/clip-refiner*` と `Cargo.*` の変更時のみ) |
+| 上記のどちらにも当たらないファイル (`crates/` の `.rs` 以外、`docs/`、`scripts/`、`CHANGELOG.md`、`assets/` など) | 全レーン (`cargo test` が docs と UI バンドルの整合も検証するため) |
+
+基準が見つからない、または差分が無いときは全チェックを実行する。PR 前・リリース前の最終確認は `-Quick` なしで行う。
+
+`check.ps1` の各段を個別に実行するときは、表の「相当するコマンド」を使う。「ほか」にあたる core の feature なしと doctest は次のとおり。カバレッジ付きのテストは [Rust カバレッジ](#rust-カバレッジ-cargo-llvm-cov) を参照。
+
+```powershell
+cargo clippy -p clip-refiner-core --no-default-features --all-targets --features test-helpers -- -D warnings
+$env:RUSTDOCFLAGS = '-D warnings'; cargo doc -p clip-refiner-core --no-default-features --no-deps
+cargo test -p clip-refiner-core --no-default-features --all-targets --features test-helpers
+cargo test --doc --features test-helpers
+```
 
 ## テストの構成
 
@@ -76,6 +139,8 @@ OCR / 画面キャプチャの直接テストは統合テストではなく、�
 | `platform/ocr_overlay/geometry.rs` | 矩形正規化、仮想デスクトップ座標変換、`LPARAM` 往復 |
 | `tray/ocr/capture.rs` | 擬似表示トグル、`OcrJobGate` 世代破棄・スロット待ち後破棄 |
 
+OCR オーバーレイは WebView ではない (Win32 レイヤードウィンドウ) ため、ライフサイクル・ドラッグ確定・枠描画は上表のユニットテストで回帰検知する。ホットキーによる OCR とセレクターの相互排他は `tray/hotkey/tests.rs`、OCR 結果のクリップボード書き込みは統合テストの `ocr` で検証する。
+
 ### core の公開 API と設定仕様
 
 core クレートの公開加工 API は `crates/clip-refiner-core/tests/` で検証する。設定仕様 (スキーマ番号・既定値・上限) と `docs/user/configuration.md` / README / 生成 TOML の同期は `crates/clip-refiner-core/src/config/spec.rs` のユニットテストが担う。設定項目・上限・既定ホットキーを変えたら、実装・生成コメント・Markdown を同じ変更に含める ([ドキュメント同期](contributing.md#ドキュメント同期))。
@@ -96,7 +161,7 @@ core クレートの公開加工 API は `crates/clip-refiner-core/tests/` で�
 
 ### WebView の回帰検知
 
-設定 / セレクター WebView の回帰検知は次の **5 層**で行う。
+設定 / セレクター WebView の回帰検知は次の **4 層**で行う。
 
 | 層 | 手段 | カバー範囲 |
 | :--- | :--- | :--- |
@@ -104,9 +169,6 @@ core クレートの公開加工 API は `crates/clip-refiner-core/tests/` で�
 | Rust ↔ JS の型 | `tray/settings/webview_contract_tests.rs` ユニット (Node.js と `pnpm install --frozen-lockfile` 済みの TypeScript) | Rust の実際の型から作った JSON (設定スナップショット・差分更新・適用結果・正規表現プレビュー・セレクターの `focusInput` / `refreshModes` / `refreshItems` スクリプト) を `window.*` の引数として `src/ui/ipc.ts` で型検査 (`tsc`)。設定ウィンドウの IPC メッセージ全種類が Rust で解釈でき、かつ TypeScript の型を満たすこと。Rust の enum バリアントと TypeScript の union の網羅 |
 | Rust IPC / 組み立て | `flow/settings.rs` / `settings/window/` / `settings/ipc/` / `settings/geometry.rs` / `settings/apply/patch/selector_webview.rs` / `selector/{window,lazy,quick,clip,retention}.rs` / `app_control` / `favorites` / `paths` ユニット | `apply` パッチ適用と `config.toml` 往復、HTML/JS インライン展開、シェル DOM・タブ定義、`closeWindow` 公開、ウィンドウ幾何 JSON 往復、セレクターアセット埋め込み・保持方針 (`Keep` / `DisposeOnHide` / `DisposeAfterIdle`)、トレイ「設定」メニュー、お気に入り並び→`modes_to_json_list`、`open_config_file` 起動パスキャプチャ |
 | Playwright E2E | `e2e/specs/*.spec.ts` (`pnpm run test:e2e`) | 実 WebView2 での描画・キー操作・`config.toml` への保存。ファイルごとの範囲は [WebView E2E](#webview-e2e-playwright) |
-| OCR / ホットキー (Rust) | `platform/ocr_overlay/*` / `tray/ocr/capture.rs` / `tray/hotkey/tests.rs` / `flow/ocr.rs` | オーバーレイ生成・表示、マウスメッセージ注入による範囲確定/Escape キャンセル、選択プレビュー画素 (透明穴+枠色)、`OcrJobGate` 世代破棄、ホットキーによる OCR/セレクター相互排他、OCR 結果のクリップボード書き込み |
-
-OCR オーバーレイは WebView ではない (Win32 レイヤードウィンドウ)。ライフサイクル・ドラッグ確定・枠描画は上記 Rust テストで回帰検知する。キャプチャ後の OCR は `tray/ocr/capture.rs` の `OcrJobGate` で同時 1 本に直列化し、新しい範囲選択で旧世代の結果適用を破棄する。
 
 ### 手動確認が残る範囲
 
@@ -123,7 +185,7 @@ OCR オーバーレイは WebView ではない (Win32 レイヤードウィン�
 
 ## テスト用ヘルパー (`test_helpers`)
 
-`clip_refiner::test_helpers` は `cargo test` 実行時、または `test-helpers` feature 有効時にのみ利用可能 (debug ビルドでも feature なしでは無効で、release と同じ経路を通る) (feature `app` が必要)。リリースビルドで Clippy・テスト・ドキュメントテストを走らせる場合は `--features test-helpers` を付ける (`cargo test --release --all-targets --features test-helpers` も通る)。テスト専用の公開シンボル (`ipc::ClientError` など) も同じ条件に限定し、通常のリリースビルドでは未使用警告を出さない。
+`clip_refiner::test_helpers` は feature `app` を前提とし、`cargo test` の実行時か `test-helpers` feature が有効なときだけ使える。debug ビルドでも feature が無ければ無効で、release と同じ経路を通る。リリースビルドで Clippy・テスト・ドキュメントテストを走らせる場合は `--features test-helpers` を付ける (`cargo test --release --all-targets --features test-helpers` も通る)。テスト専用の公開シンボル (`ipc::ClientError` など) も同じ条件に限定し、通常のリリースビルドでは未使用警告を出さない。
 
 | モジュール | 所在 | 内容 |
 | :--- | :--- | :--- |
@@ -244,7 +306,11 @@ Visual Studio の「C++ によるデスクトップ開発」(AddressSanitizer �
 
 生成した入力は `fuzz/corpus/<ターゲット>/` に蓄積し、次回の実行で再利用する。失敗した入力は `fuzz/artifacts/<ターゲット>/` に保存する (どちらも Git 管理外)。Windows ではパニック時の `abort` を libFuzzer が捕捉できないため、`fuzz/src/lib.rs` のパニックフックが実行中の入力を `crash-<ハッシュ>` として保存する。見つかった不具合は、修正と同じ変更で `property_transforms.rs` かモジュール内ユニットテストに回帰ケースとして追加する。
 
-## ベンチマーク (`criterion`)
+## 性能計測
+
+変換の処理時間は criterion のベンチマークで、WebView の表示時間はアプリの debug ログで測る。どちらも計測値がマシン負荷でぶれるため `check.ps1` には含めず、変更前後を同じ環境で比べる。
+
+### ベンチマーク (`criterion`)
 
 fuzz とは別の観点で、巨大入力での処理時間の悪化を検知する。`crates/clip-refiner-core/benches/transforms.rs` が、パーサ入力上限 (1 MiB) の手前までの入力で次のモードを計測する。
 
@@ -255,7 +321,7 @@ fuzz とは別の観点で、巨大入力での処理時間の悪化を検知す
 | 行・文字列 | 昇順ソート / URL エンコード / 半角→全角 |
 | 正規表現 | 置換 (マッチタイムアウト付きの実行パス) |
 
-入力サイズは 64 KiB と 960 KiB の 2 通り。サイズ比に対して処理時間が線形から外れていないか (入力 15 倍で 15 倍前後か) を見る。計測前に各入力が実際に加工されること (上限超過や変換失敗で素通りしていないこと) を検証するため、入力生成や上限を変えて素通りすると失敗する。この検証は `cargo test --all-targets` でも各ベンチを 1 回ずつ実行して行うため、`check.ps1` でベンチのコードが壊れていないことは確認できる。計測自体は時間がかかりマシン負荷でぶれるため、`check.ps1` には含めずローカルで不定期に実行する。変換やパーサ依存を変えたとき、リリース前などに、変更前の基準と比較する。
+入力サイズは 64 KiB と 960 KiB の 2 通り。サイズ比に対して処理時間が線形から外れていないか (入力 15 倍で 15 倍前後か) を見る。計測前に各入力が実際に加工されること (上限超過や変換失敗で素通りしていないこと) を検証するため、入力生成や上限を変えて素通りすると失敗する。この検証は `cargo test --all-targets` でも各ベンチを 1 回ずつ実行して行うため、`check.ps1` でベンチのコードが壊れていないことは確認できる。計測はローカルで不定期に行い、変換やパーサ依存を変えたとき、リリース前などに、変更前の基準と比較する。
 
 ```powershell
 # 変更前のコミットで基準を保存する
@@ -284,145 +350,9 @@ Select-String -Path "$env:APPDATA/ClipRefiner/logs/clip-refiner.log.*" -Pattern 
 
 ポータブル版のログは `<実行ファイルのフォルダ>/data/logs/` にある。表示まわりを変えたときは、変更前後でそれぞれ初回と 2 回目以降を比べる。
 
-## 品質チェック
+## 静的検査と監査
 
-`scripts/windows/check.ps1` で品質チェック一式を実行する。コード整形だけなら `scripts/windows/format.ps1` で rustfmt と Prettier を適用し、markdownlint で自動修正できる Markdown の違反を直す。
-
-```powershell
-./scripts/windows/check.ps1
-./scripts/windows/format.ps1
-# WebView E2E のみスキップする場合 (どちらも同じ。pre-push は -SkipE2E を指定する)
-./scripts/windows/check.ps1 -SkipE2E
-# 基準ブランチ (develop など) との差分に関係するレーンだけを実行する (作業中の素早い確認用)
-./scripts/windows/check.ps1 -Quick
-$env:CLIP_REFINER_SKIP_E2E = '1'; ./scripts/windows/check.ps1
-# テストをカバレッジ計測付きで実行する場合 (cargo-llvm-cov)
-./scripts/windows/check.ps1 -Coverage
-# または
-$env:CLIP_REFINER_COVERAGE = '1'; ./scripts/windows/check.ps1
-```
-
-`check.ps1` は Node.js の確認と `pnpm install --frozen-lockfile` (依存が変わったときだけ) を先に済ませ、続けて supply レーン (整形検証・cargo deny)・rust レーン (clippy・rustdoc・テスト)・pnpm レーンを並列に実行する。レーン内は上から順に実行して最初の失敗で止まる。1 つのレーンが失敗しても、他は最後まで実行し、全レーンの終了後に失敗したレーンを報告する。出力は行頭に `[supply]` / `[rust]` / `[pnpm]` を付けて混在表示する。clippy・rustdoc・テストの cargo は `target` のロックを取り合うため rust レーンにまとめ、`target` を使わない整形検証と cargo deny (advisory DB の取得で待つ) は supply レーンに分けている。並列実行の共通処理は `scripts/common/parallel.ps1`。
-
-| 順 | レーン | 内容 | 相当するコマンド |
-| :--- | :--- | :--- | :--- |
-| 1 | 先行 | Node.js の確認 (`CLIP_REFINER_REQUIRE_NODE=1` を設定) と依存のインストール | `pnpm install --frozen-lockfile` |
-| 2 | supply | Rust の整形検証 | `cargo fmt --check` |
-| 3 | rust | Clippy (アプリ全体 + core の feature なし) | `cargo clippy ... -- -D warnings` |
-| 4 | rust | rustdoc (壊れた intra-doc リンクなどの警告をエラー扱い。core の feature なしを含む) | `RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --features test-helpers` ほか |
-| 5 | supply | サプライチェーン監査 | `cargo deny check` |
-| 6 | rust | テスト (doctest 含む。`-Coverage` 時は `cargo llvm-cov`。`cargo-nextest` があれば doctest 以外をそれで実行) | `cargo test --all-targets --features test-helpers` ほか |
-| 7 | pnpm | npm パッケージ依存の脆弱性監査 (high 以上で失敗。low / moderate は許容) | `pnpm run audit:deps` |
-| 8 | pnpm | UI バンドルの最新性・ESLint・Prettier・TypeScript 型チェック・未使用 export・UI のカバレッジの下限 | `pnpm run build:ui:check` / `pnpm run lint` / `pnpm run format:check` / `pnpm run typecheck` / `pnpm run knip` / `pnpm run test:ui:coverage` |
-| 9 | pnpm | markdownlint | `pnpm run lint:md` |
-| 10 | 後続 | WebView E2E (`-SkipE2E` / `CLIP_REFINER_SKIP_E2E=1` / GUI セッションなしでスキップ) | `cargo build --all-targets --features test-helpers` → `pnpm run test:e2e` |
-
-E2E 用のビルドは対象と feature を `cargo test` と揃え、互いのビルド結果を無効にし合わないようにする (`-p clip-refiner` だけでは dev-dependencies の feature が統合されず、毎回再コンパイルになる)。テスト・E2E 用ビルド・カバレッジの cargo は、リンカーがライブラリを開けない一過性の失敗 (`LNK1104`。並列リンク中にウイルス対策ソフトのスキャンと競合して起きると推定) のときだけ 1 回再実行する。並列化と再実行の判定のため出力を行単位で中継するので、cargo の進捗バーと色は出ない。
-
-`-Quick` は基準ブランチ (`origin/develop`、なければ `develop` / `main`) との分岐点以降の変更 (コミット済み・作業ツリー・未追跡) から、実行するレーンを絞る。判定は `scripts/common/changed-files.ps1` にある。
-
-| 変更の内容 | 実行するもの |
-| :--- | :--- |
-| `e2e/`、`package.json`、ESLint・Prettier などの設定、`scripts/common/*.ts` だけ | pnpm レーン (+ アプリ・E2E に関われば E2E) |
-| `.rs`、`Cargo.*`、`deny.toml`、`clippy.toml`、`rustfmt.toml`、`about.toml`、`rust-toolchain.toml`、`.cargo/` だけ | supply・rust レーン (E2E はアプリ本体 `crates/clip-refiner*` と `Cargo.*` の変更時のみ) |
-| 上記のどちらにも当たらないファイル (`crates/` の `.rs` 以外、`docs/`、`scripts/`、`CHANGELOG.md`、`assets/` など) | 全レーン (`cargo test` が docs と UI バンドルの整合も検証するため) |
-
-基準が見つからない、または差分が無いときは全チェックを実行する。PR 前・リリース前の最終確認は `-Quick` なしで行う。
-
-個別に実行する場合:
-
-```powershell
-cargo fmt --check
-cargo clippy --all-targets --features test-helpers -- -D warnings
-cargo clippy -p clip-refiner-core --no-default-features --all-targets --features test-helpers -- -D warnings
-$env:RUSTDOCFLAGS = '-D warnings'; cargo doc --workspace --no-deps --features test-helpers
-$env:RUSTDOCFLAGS = '-D warnings'; cargo doc -p clip-refiner-core --no-default-features --no-deps
-cargo deny check
-pnpm install --frozen-lockfile
-pnpm run audit:deps
-pnpm run build:ui:check
-pnpm run lint
-pnpm run format:check
-pnpm run typecheck
-pnpm run knip
-pnpm run test:ui:coverage
-pnpm run lint:md
-cargo test --all-targets --features test-helpers
-cargo test -p clip-refiner-core --no-default-features --all-targets --features test-helpers
-cargo test --doc --features test-helpers
-# カバレッジ (任意。coverage.ps1 と同条件)
-cargo llvm-cov --all-targets --features test-helpers --ignore-filename-regex '(^|[/\\])(tests|test_helpers)([/\\]|$)|[/\\][^/\\]*_tests\.rs$|[/\\]tests\.rs$' --fail-under-lines 80 --fail-under-functions 82 --fail-under-regions 80
-```
-
-### Git フック
-
-コミット・プッシュ時に品質チェックを自動実行する Git フックをリポジトリ同梱している。クローン後に一度だけ有効化する:
-
-```powershell
-./scripts/windows/install-hooks.ps1
-```
-
-| フック | 実行内容 | 所要時間の目安 |
-| :--- | :--- | :--- |
-| `pre-commit` | `cargo fmt --check` + `pnpm run format:check` (`check-pre-commit.ps1`) | 数秒 |
-| `pre-push` | `check.ps1 -SkipE2E` ([品質チェック](#品質チェック) の 10 以外) | 数分 |
-
-無効化:
-
-```powershell
-./scripts/windows/uninstall-hooks.ps1
-```
-
-一時的なスキップ:
-
-| 方法 | 用途 |
-| :--- | :--- |
-| `git commit --no-verify` | pre-commit のみスキップ |
-| `git push --no-verify` | pre-push のみスキップ |
-| `CLIP_REFINER_SKIP_HOOK=1` | 両フックをスキップ |
-
-`core.hooksPath` はローカル Git 設定 (`git config core.hooksPath`) に保存される。フック本体は `scripts/git/hooks/` に置き、バージョン管理する。
-
-手動でフックを試す場合:
-
-```powershell
-git hook run pre-commit
-git hook run pre-push
-```
-
-### Rust カバレッジ (`cargo-llvm-cov`)
-
-ローカルで本番コードのテスト厚みを確認する。CI には組み込まず、`check.ps1 -Coverage` か本スクリプトで実行する。
-
-前提:
-
-```powershell
-rustup component add llvm-tools-preview
-cargo install cargo-llvm-cov --locked
-```
-
-```powershell
-# 端末にファイル別の行 / 領域カバレッジ要約を出す
-./scripts/windows/coverage.ps1
-
-# HTML レポートを target/llvm-cov/html/ に出力
-./scripts/windows/coverage.ps1 -Html
-
-# HTML を生成して既定ブラウザで開く
-./scripts/windows/coverage.ps1 -Open
-```
-
-挙動の要点:
-
-- `cargo test --all-targets --features test-helpers` 相当を LLVM 計測付きで実行する
-- 集計から `tests/`・`test_helpers/`・`*_tests.rs` / `tests.rs` を除外し、本番ソースの厚みを見やすくする
-- doctests は `cargo-llvm-cov` では不安定なためカバレッジ対象外とし、スクリプト末尾で通常の `cargo test --doc` を別実行する
-- UI ロジックテストは `CLIP_REFINER_REQUIRE_NODE=1` で必須化する (`test.ps1` と同様)
-- HTML 出力先は `target/llvm-cov/html/index.html` (出力先を変更している場合はその配下。Git 管理外)
-
-薄いモジュールを探すときは、要約の低いファイルから HTML の行ハイライトへ進むとよい。
-
-合計が下限 (行 80% / 関数 82% / 領域 80%) を下回ると失敗する (`--fail-under-lines` / `--fail-under-functions` / `--fail-under-regions`)。CI が無いため、テストの逆行にローカルで気付く仕組みとして、実測より約 5 ポイント緩く置いている。`cargo-llvm-cov` はファイルごとの下限を持たないため、判定は合計だけである。値は `scripts/common/cargo.ps1` の `$script:CoverageFailUnder*` で、実測が上がったら引き上げる。
+`check.ps1` が実行する静的検査 (TypeScript・Markdown) と依存関係の監査 (npm・Rust) の設定と運用をまとめる。
 
 ### TypeScript リンター (ESLint / Prettier)
 
@@ -460,18 +390,6 @@ pnpm run test:ui:coverage   # 同上 + UI のカバレッジ計測とファイ�
 
 設定ファイル: [`package.json`](../../package.json), [`eslint.config.ts`](../../eslint.config.ts), [`.prettierrc.json`](../../.prettierrc.json), [`tsconfig.base.json`](../../tsconfig.base.json)
 
-`pnpm run test:ui:coverage` (`scripts/common/check-ui-coverage.ts`) は、`src/ui/` の `.ts` ごとにカバレッジの下限 (行 90% / 分岐 80% / 関数 90%) を強制する。全体の平均では判定しないため、一部のファイルだけ低い状態も失敗になる。次の場合も失敗する。
-
-- どのテストからも import されない `.ts` がある。DOM や WebView の IPC を扱い E2E で検証するファイルと型宣言だけのファイルは、スクリプトの `unmeasuredFiles` に挙げて除外する。DOM に依存しないロジックは除外せず、`tests/ui/` にテストを書く
-- `unmeasuredFiles` に挙げたファイルが存在しない、またはテストから import されている (一覧から外す)
-
-設定画面とセレクターの UI は ESM (`import`/`export`) に分割し、`pnpm run build:ui` (`scripts/common/build-ui.ts` / esbuild) で IIFE バンドル (`settings.bundle.js` / `quick_selector.bundle.js` / `clip_selector.bundle.js`) にまとめる。Rust は生成物を `include_str!` で埋め込むため、バンドルはリポジトリにコミットし、`cargo build` 単体では Node.js を要求しない。ソースだけ更新してバンドルを忘れる事故は 2 段で防ぐ。
-
-1. バンドル先頭に入力ファイル一覧 (`build-ui.ts` 自身を含む) と SHA-256 を刻み、`cargo test` の `flow/ui_bundle.rs` が Node.js なしで再計算して照合する
-2. `check.ps1` の `pnpm run build:ui:check` が作業ツリーを書き換えずに再生成し、コミット済みバンドルとバイト比較する (手編集や esbuild の版差も検出する)
-
-UI のファイル構成と `innerHTML` の扱いは [アーキテクチャ](architecture.md#webview-ui-srcui) を参照。
-
 ### Markdown リンター (markdownlint)
 
 リポジトリ内の Markdown (`docs/`・README・CHANGELOG・`.claude/` など) は [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2) で検証する。文体などの規約は [.claude/rules/docs.md](../../.claude/rules/docs.md) に置き、機械的に判定できる書式だけをここで検出する。
@@ -504,3 +422,84 @@ pnpm run lint:md:fix        # markdownlint (自動修正。format.ps1 も実行�
 | **sources** | crates.io 以外のレジストリ / git 依存の拒否 |
 
 `graph.all-features` と Windows ターゲット (`x86_64-pc-windows-msvc`) を対象に、feature `app` 有効時の依存グラフを検査する。配布物に入らない dev-dependencies は `exclude-dev` で対象外にする。`skip` した版が解消されると `unmatched-skip` の警告が出るので、その項目を削除する。
+
+## カバレッジ
+
+Rust は `cargo-llvm-cov`、UI の TypeScript は Node.js のカバレッジで計測する。Rust は合計、UI はファイルごとに下限を持つ。
+
+### Rust カバレッジ (`cargo-llvm-cov`)
+
+ローカルで本番コードのテスト厚みを確認する。CI には組み込まず、`check.ps1 -Coverage` か `coverage.ps1` で実行する。
+
+前提:
+
+```powershell
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked
+```
+
+```powershell
+# 端末にファイル別の行 / 領域カバレッジ要約を出す
+./scripts/windows/coverage.ps1
+
+# HTML レポートを target/llvm-cov/html/ に出力
+./scripts/windows/coverage.ps1 -Html
+
+# HTML を生成して既定ブラウザで開く
+./scripts/windows/coverage.ps1 -Open
+```
+
+挙動の要点:
+
+- `cargo test --all-targets --features test-helpers` 相当を LLVM 計測付きで実行する
+- 集計から `tests/`・`test_helpers/`・`*_tests.rs` / `tests.rs` を除外し、本番ソースの厚みを見やすくする
+- doctests は `cargo-llvm-cov` では不安定なためカバレッジ対象外とし、スクリプト末尾で通常の `cargo test --doc` を別実行する
+- UI ロジックテストは `CLIP_REFINER_REQUIRE_NODE=1` で必須化する (`test.ps1` と同様)
+- HTML 出力先は `target/llvm-cov/html/index.html` (出力先を変更している場合はその配下。Git 管理外)
+
+薄いモジュールを探すときは、要約の低いファイルから HTML の行ハイライトへ進むとよい。
+
+合計が下限 (行 80% / 関数 82% / 領域 80%) を下回ると失敗する (`--fail-under-lines` / `--fail-under-functions` / `--fail-under-regions`)。CI が無いため、テストの逆行にローカルで気付く仕組みとして、実測より約 5 ポイント緩く置いている。`cargo-llvm-cov` はファイルごとの下限を持たないため、判定は合計だけである。値は `scripts/common/cargo.ps1` の `$script:CoverageFailUnder*` で、実測が上がったら引き上げる。
+
+### UI カバレッジ
+
+`pnpm run test:ui:coverage` (`scripts/common/check-ui-coverage.ts`) は、`src/ui/` の `.ts` ごとにカバレッジの下限 (行 90% / 分岐 80% / 関数 90%) を強制する。全体の平均では判定しないため、一部のファイルだけ低い状態も失敗になる。次の場合も失敗する。
+
+- どのテストからも import されない `.ts` がある。DOM や WebView の IPC を扱い E2E で検証するファイルと型宣言だけのファイルは、スクリプトの `unmeasuredFiles` に挙げて除外する。DOM に依存しないロジックは除外せず、`tests/ui/` にテストを書く
+- `unmeasuredFiles` に挙げたファイルが存在しない、またはテストから import されている (一覧から外す)
+
+## Git フック
+
+コミット・プッシュ時に品質チェックを自動実行する Git フックをリポジトリ同梱している。クローン後に一度だけ有効化する:
+
+```powershell
+./scripts/windows/install-hooks.ps1
+```
+
+| フック | 実行内容 | 所要時間の目安 |
+| :--- | :--- | :--- |
+| `pre-commit` | `cargo fmt --check` + `pnpm run format:check` (`check-pre-commit.ps1`) | 数秒 |
+| `pre-push` | `check.ps1 -SkipE2E` ([品質チェック](#品質チェック) の 10 以外) | 数分 |
+
+無効化:
+
+```powershell
+./scripts/windows/uninstall-hooks.ps1
+```
+
+一時的なスキップ:
+
+| 方法 | 用途 |
+| :--- | :--- |
+| `git commit --no-verify` | pre-commit のみスキップ |
+| `git push --no-verify` | pre-push のみスキップ |
+| `CLIP_REFINER_SKIP_HOOK=1` | 両フックをスキップ |
+
+`core.hooksPath` はローカル Git 設定 (`git config core.hooksPath`) に保存される。フック本体は `scripts/git/hooks/` に置き、バージョン管理する。
+
+手動でフックを試す場合:
+
+```powershell
+git hook run pre-commit
+git hook run pre-push
+```
