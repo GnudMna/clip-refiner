@@ -190,6 +190,10 @@ impl<C: TextClipboard + HtmlClipboard> HtmlClipboard for ObservedClipboard<'_, C
         self.accept_own_write();
         Ok(())
     }
+
+    fn has_rich_format(&mut self) -> bool {
+        self.inner.has_rich_format()
+    }
 }
 
 // ======================================================================
@@ -275,6 +279,18 @@ mod tests {
         assert!(guarded.set_image(1, 1, vec![0; 4]).is_err());
         assert!(guarded.is_superseded());
         assert_eq!(inner.text(), "external");
+    }
+
+    /// 書式の有無は、包んだクリップボードの判定をそのまま返すこと
+    ///
+    /// HTML を持たない RTF だけのコピーも書式ありとする
+    #[test]
+    fn has_rich_format_is_forwarded() {
+        let mut inner = InMemoryTextClipboard::with_text("a").with_rtf(r"{\rtf1 a}");
+        let token = inner.change_token();
+        let mut guarded = ObservedClipboard::new(&mut inner, "a", token);
+
+        assert!(guarded.has_rich_format());
     }
 
     /// 変更トークンを取得できない場合は書き込みを妨げないようにすること

@@ -134,19 +134,15 @@ pub trait HtmlClipboard {
 
     /// テキスト以外の書式 (HTML 形式・RTF など) がクリップボードにあるか判定する
     ///
-    /// 既定実装は HTML 形式の有無だけを見る。読み取りに失敗した場合は無いものとして扱う
+    /// HTML を持たない RTF だけのコピーも対象のため、`get_html` では代用できない
+    /// 別のクリップボードを包む実装は、包んだ側の判定を返す
     ///
     /// # Arguments
     /// * `self` - 判定対象のクリップボード
     ///
     /// # Returns
     /// * `bool` - 書式が載っている場合は `true`
-    fn has_rich_format(&mut self) -> bool {
-        self.get_html()
-            .ok()
-            .flatten()
-            .is_some_and(|html| !html.trim().is_empty())
-    }
+    fn has_rich_format(&mut self) -> bool;
 
     /// `set_html` と同じ内容を、履歴・クラウド同期・監視から除外する形式付きで書き込む
     ///

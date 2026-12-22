@@ -111,6 +111,10 @@ impl HtmlClipboard for OwnedClipboard {
         HtmlClipboard::set_html(&mut self.inner, html, alt_text)
     }
 
+    fn has_rich_format(&mut self) -> bool {
+        HtmlClipboard::has_rich_format(&mut self.inner)
+    }
+
     fn set_excluded_html(
         &mut self,
         html: String,
