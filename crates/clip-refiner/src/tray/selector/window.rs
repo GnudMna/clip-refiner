@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
+use tao::monitor::MonitorHandle;
 use tao::window::{Window, WindowBuilder, WindowId};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -48,22 +50,57 @@ pub(crate) enum WindowVerticalAlign {
 
 /// 生成済みウィンドウを現在のモニターの水平中央へ配置する (垂直位置は `align` に従う)
 pub(crate) fn position_window_on_monitor(window: &Window, align: WindowVerticalAlign) {
-    let Some(monitor) = window.current_monitor() else {
+    if let Some(monitor) = window.current_monitor() {
+        place_window(window, &monitor, align);
+    }
+}
+
+/// ウィンドウをマウスカーソルのあるモニターへ配置する
+///
+/// カーソルのモニターを取得できない場合は現在のモニターへ配置する
+pub(crate) fn position_window_at_cursor(window: &Window, align: WindowVerticalAlign) {
+    let monitor = window
+        .cursor_position()
+        .ok()
+        .and_then(|cursor| window.monitor_from_point(cursor.x, cursor.y))
+        .or_else(|| window.current_monitor());
+    let Some(monitor) = monitor else {
         return;
     };
 
-    let screen_size = monitor.size();
-    let window_size = window.outer_size();
-    let x = (screen_size.width.cast_signed() - window_size.width.cast_signed()) / 2;
+    // 拡大率の異なるモニターへ移るとウィンドウの物理サイズが変わるため、先に移してから中央を求める
+    if (monitor.scale_factor() - window.scale_factor()).abs() > f64::EPSILON {
+        window.set_outer_position(monitor.position());
+    }
+    place_window(window, &monitor, align);
+}
+
+/// 指定したモニター内の `align` の位置へウィンドウを移す
+fn place_window(window: &Window, monitor: &MonitorHandle, align: WindowVerticalAlign) {
+    window.set_outer_position(aligned_position(
+        monitor.position(),
+        monitor.size(),
+        window.outer_size(),
+        align,
+    ));
+}
+
+/// モニター内で水平中央となるウィンドウ左上の座標を返す
+///
+/// 座標は仮想デスクトップ上の物理ピクセルで、プライマリより左や上のモニターでは負になる
+fn aligned_position(
+    origin: PhysicalPosition<i32>,
+    screen: PhysicalSize<u32>,
+    window: PhysicalSize<u32>,
+    align: WindowVerticalAlign,
+) -> PhysicalPosition<i32> {
+    let x = (screen.width.cast_signed() - window.width.cast_signed()) / 2;
+    let free_height = screen.height.cast_signed() - window.height.cast_signed();
     let y = match align {
-        WindowVerticalAlign::Center => {
-            (screen_size.height.cast_signed() - window_size.height.cast_signed()) / 2
-        }
-        WindowVerticalAlign::UpperThird => {
-            (screen_size.height.cast_signed() - window_size.height.cast_signed()) / 3
-        }
+        WindowVerticalAlign::Center => free_height / 2,
+        WindowVerticalAlign::UpperThird => free_height / 3,
     };
-    window.set_outer_position(tao::dpi::PhysicalPosition::new(x, y));
+    PhysicalPosition::new(origin.x + x, origin.y + y)
 }
 
 // ======================================================================
@@ -562,14 +599,14 @@ impl WebSelectorWindow {
 // ======================================================================
 // ウィンドウ生成
 // ======================================================================
-/// 画面の水平中央・上から 1/3 の位置に配置する非表示セレクターウィンドウを生成する
+/// 非表示のセレクターウィンドウを生成する (位置は表示のたびに決める)
 pub(crate) fn build_hidden_selector_window(
     event_loop: &EventLoopWindowTarget<AppEvent>,
     title: &str,
     width: f64,
     height: f64,
 ) -> anyhow::Result<Window> {
-    let window = WindowBuilder::new()
+    Ok(WindowBuilder::new()
         .with_title(title)
         .with_always_on_top(true)
         .with_decorations(false)
@@ -577,11 +614,7 @@ pub(crate) fn build_hidden_selector_window(
         .with_visible(false)
         .with_resizable(false)
         .with_inner_size(tao::dpi::LogicalSize::new(width, height))
-        .build(event_loop)?;
-
-    position_window_on_monitor(&window, WindowVerticalAlign::UpperThird);
-
-    Ok(window)
+        .build(event_loop)?)
 }
 
 // ======================================================================
@@ -590,6 +623,44 @@ pub(crate) fn build_hidden_selector_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 原点が (0, 0) でないモニターでも、そのモニター内に配置すること
+    #[test]
+    fn aligned_position_adds_monitor_origin() {
+        let screen = PhysicalSize::new(1920, 1080);
+        let window = PhysicalSize::new(520, 600);
+
+        // プライマリモニター
+        assert_eq!(
+            aligned_position(
+                PhysicalPosition::new(0, 0),
+                screen,
+                window,
+                WindowVerticalAlign::UpperThird
+            ),
+            PhysicalPosition::new(700, 160)
+        );
+        // 右側のモニター
+        assert_eq!(
+            aligned_position(
+                PhysicalPosition::new(1920, 0),
+                screen,
+                window,
+                WindowVerticalAlign::UpperThird
+            ),
+            PhysicalPosition::new(2620, 160)
+        );
+        // 左上側のモニター (負の座標)
+        assert_eq!(
+            aligned_position(
+                PhysicalPosition::new(-1920, -1080),
+                screen,
+                window,
+                WindowVerticalAlign::Center
+            ),
+            PhysicalPosition::new(-1220, -840)
+        );
+    }
 
     /// 共通 CSS がインライン展開されるようにすること
     #[test]
