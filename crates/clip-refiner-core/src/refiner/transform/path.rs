@@ -172,8 +172,10 @@ fn with_surrounding_whitespace(line: &str, body: &str) -> String {
 /// * `/` または `\` (ルート・UNC `\\server\share` を含む)
 /// * `./` `../` `.\` `..\` (相対パス)
 ///
-/// ただし `// comment` のように、区切り文字を 2 つ重ねた直後が空白または行末の場合は
-/// UNC ではなくコメントとみなし、パスとみなさない
+/// ただし次の場合はコードのコメントとみなし、パスとみなさない
+/// * `/*` で始まる
+/// * `//` `\\` で始まり、サーバー名 (次の区切り文字まで) が空か空白を含む
+///   (`// comment` `/// doc` など)
 ///
 /// # Arguments
 /// * `text` - 判定対象の文字列
@@ -184,11 +186,9 @@ fn is_path_like_raw(text: &str) -> bool {
     let b = text.as_bytes();
     let is_sep = |c: u8| c == b'/' || c == b'\\';
 
-    // ルート・UNC。`//` `\\` の直後が空白または行末ならコメントとして除外する
+    // ルート・UNC (コメントは除く)
     if b.first().is_some_and(|&c| is_sep(c)) {
-        let is_comment =
-            b.len() >= 2 && b[1] == b[0] && b.get(2).is_none_or(u8::is_ascii_whitespace);
-        return !is_comment;
+        return !is_code_comment(text);
     }
     // Windowsドライブレター: 先頭が ASCII アルファベット1文字 + ':' + パス区切り文字
     // 例: C:\ や D:/ はパスだが、12:00:00 や key: value などは除外する
@@ -199,6 +199,25 @@ fn is_path_like_raw(text: &str) -> bool {
     let rest = text.strip_prefix("..").or_else(|| text.strip_prefix('.'));
     rest.and_then(|r| r.as_bytes().first())
         .is_some_and(|&c| is_sep(c))
+}
+
+/// 区切り文字で始まる文字列がコードのコメントか判定する
+///
+/// # Arguments
+/// * `text` - 判定対象の文字列
+///
+/// # Returns
+/// * `bool` - `/*` で始まる場合と、`//` `\\` に続くサーバー名が空か空白を含む場合は `true`
+fn is_code_comment(text: &str) -> bool {
+    if text.starts_with("/*") {
+        return true;
+    }
+    text.strip_prefix("//")
+        .or_else(|| text.strip_prefix("\\\\"))
+        .is_some_and(|rest| {
+            let server = rest.split(['/', '\\']).next().unwrap_or(rest);
+            server.is_empty() || server.contains(char::is_whitespace)
+        })
 }
 
 /// 1つの行からベースネームを抽出する
@@ -429,10 +448,23 @@ mod tests {
         ));
     }
 
-    /// `//` や `\\` の直後が空白のコメント風の行は変換しないこと
+    /// コードのコメントは変換しないこと
     #[test]
     fn test_comment_like_line_is_not_converted() {
-        for input in ["// comment here", "  // comment", "//", "\\\\ comment"] {
+        for input in [
+            "// comment here",
+            "  // comment",
+            "//",
+            "\\\\ comment",
+            "/* comment */",
+            "  /** doc */",
+            "/*comment*/",
+            "/// doc",
+            "///",
+            "//! module doc",
+            "////////",
+            "//TODO: a/b",
+        ] {
             assert!(
                 matches!(convert_to_backslash(input), Cow::Borrowed(_)),
                 "{input}"
@@ -445,7 +477,16 @@ mod tests {
                 matches!(add_path_quotes(input), Cow::Borrowed(_)),
                 "{input}"
             );
+            assert!(
+                matches!(extract_basename(input), Cow::Borrowed(_)),
+                "{input}"
+            );
         }
+        // サーバー名より後ろの空白は UNC のまま扱う
+        assert_eq!(
+            convert_to_forward_slash("\\\\server\\My Share"),
+            "//server/My Share"
+        );
         // 直後が空白でない `//server/share` は UNC として変換する
         assert_eq!(convert_to_backslash("//server/share"), "\\\\server\\share");
     }
