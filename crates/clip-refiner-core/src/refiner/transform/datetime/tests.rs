@@ -280,6 +280,22 @@ fn test_to_unix_timestamp_japanese_flexible() {
     }
 }
 
+/// 和文形式は年が 4 桁でない日付を西暦とみなさず、元の文字列を返すこと
+#[test]
+fn test_japanese_requires_four_digit_year() {
+    for input in [
+        "23年11月15日",
+        "２３年１１月１５日",
+        "23年11月15日(水) 07時13分20秒",
+        "5年11月15日 07:13",
+        "023年11月15日",
+    ] {
+        let output = to_iso8601(input);
+        assert_eq!(output, input);
+        assert!(matches!(output, Cow::Borrowed(_)), "input={input}");
+    }
+}
+
 /// 秒・ミリ秒・マイクロ秒・ナノ秒のタイムスタンプを桁数で判定し、ミリ秒より細かい桁を切り捨てるようにすること
 #[test]
 fn test_timestamp_unit_detection() {

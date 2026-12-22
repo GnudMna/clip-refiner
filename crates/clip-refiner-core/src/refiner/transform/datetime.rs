@@ -536,6 +536,7 @@ fn parse_rfc2822(input: &str) -> Option<Moment> {
 ///
 /// 秒や時刻を省略した入力も受け付け、日付だけの入力は 0 時として扱う
 /// 時刻は `07:13:20` の形でもよい。タイムゾーンはローカルタイムゾーンとして扱う
+/// 年は 4 桁に限る
 ///
 /// # Arguments
 /// * `input` - 日時文字列
@@ -544,6 +545,10 @@ fn parse_rfc2822(input: &str) -> Option<Moment> {
 /// * `Option<Moment>` - 変換成功時は日時、失敗時は `None`
 fn parse_japanese(input: &str) -> Option<Moment> {
     let input = input.trim();
+    // `23年` を西暦 23 年と解釈しない
+    if input.find('年') != Some(4) {
+        return None;
+    }
     let naive = JAPANESE_PARSE_FORMATS
         .iter()
         .find_map(|format| DateTime::strptime(format, input).ok())
