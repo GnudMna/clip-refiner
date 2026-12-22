@@ -8,7 +8,7 @@ use super::super::clipboard_monitor::{
 use super::super::state::AppState;
 use super::clipboard_seq;
 use crate::config::MonitorMode;
-use crate::refiner::{OwnedClipboard, RefineContext, TextClipboard};
+use crate::refiner::{HtmlClipboard, ImageClipboard, OwnedClipboard, RefineContext, TextClipboard};
 
 // ======================================================================
 // 定数
@@ -35,6 +35,8 @@ pub(super) struct MonitorLoopState {
     pub retry_due: Option<Instant>,
     /// 現在追跡中の監視世代(0 は監視停止中)
     pub tracked_generation: u64,
+    /// 直近の再同期の時点で連続記録が有効だったかどうか
+    continuous_record_synced: bool,
     /// 前回ポーリング監視を実行した時刻
     pub last_poll_at: Instant,
     /// イベント監視用の前回トークン
@@ -58,6 +60,7 @@ impl MonitorLoopState {
             retries_left: 0,
             retry_due: None,
             tracked_generation: 0,
+            continuous_record_synced: false,
             last_poll_at: Instant::now(),
             last_token: 0,
             event_fallback_warned: false,
@@ -76,10 +79,26 @@ impl MonitorLoopState {
     /// * `state` - アプリケーションの共有状態
     pub fn reset(&mut self, clipboard: &mut OwnedClipboard, state: &Arc<AppState>) {
         let new_token = clipboard_seq::token().unwrap_or(0);
+        self.reset_with_token(clipboard, state, new_token);
+    }
+
+    /// 現在の変更トークンを受け取ってベースラインを再同期する
+    fn reset_with_token<C: TextClipboard>(
+        &mut self,
+        clipboard: &mut C,
+        state: &Arc<AppState>,
+        new_token: u64,
+    ) {
+        // 設定より先に世代を読む。再同期中に設定が変わっても、次のループで再同期し直せる
+        let generation = state.monitor_generation.load(Ordering::SeqCst);
+        // 有効化の再同期では、無効な間にコピーされた内容を取りこぼしとして扱わない
+        let was_recording = std::mem::replace(
+            &mut self.continuous_record_synced,
+            state.with_config(|c| c.continuous_record_enabled),
+        );
         if !clipboard.is_excluded_from_monitoring() {
             let text = clipboard.get_text().unwrap_or_default();
             let token_changed = new_token != self.last_token;
-            let initial_sync = self.tracked_generation == 0;
             let already_seen = state
                 .clipboard_session()
                 .with_processed_state(|ps| ps.matches_last_seen(&text));
@@ -89,13 +108,13 @@ impl MonitorLoopState {
                 &text,
                 token_changed,
                 already_seen,
-                initial_sync,
+                was_recording,
             );
         }
         self.last_token = new_token;
         self.clear_read_retry();
         self.last_poll_at = Instant::now();
-        self.tracked_generation = state.monitor_generation.load(Ordering::SeqCst);
+        self.tracked_generation = generation;
         self.event_fallback_warned = false;
     }
 
@@ -176,12 +195,17 @@ impl MonitorLoopState {
     /// # Arguments
     /// * `clipboard` - クリップボード操作用のインスタンス
     /// * `state` - アプリケーションの共有状態
-    pub fn tick(&mut self, clipboard: &mut OwnedClipboard, state: &Arc<AppState>) {
+    pub fn tick<C: TextClipboard + ImageClipboard + HtmlClipboard>(
+        &mut self,
+        clipboard: &mut C,
+        state: &Arc<AppState>,
+    ) {
         let snap = state.monitor_snapshot();
 
         self.warn_event_fallback_if_persistent(snap.monitor_mode);
 
-        if snap.continuous_record_enabled {
+        // 有効化の直後は、再同期でベースラインを取り直すまで記録しない
+        if snap.continuous_record_enabled && self.continuous_record_synced {
             self.tick_continuous_record(clipboard, state, &snap);
         }
 
@@ -241,9 +265,9 @@ impl MonitorLoopState {
     ///
     /// 監視方式に依存せず変更トークンで検知する (`ClipboardChanged` 起床後も同じ判定)
     /// トークンを取得できない環境では `interval_ms` 間隔で本文を観測する
-    fn tick_continuous_record(
+    fn tick_continuous_record<C: TextClipboard + ImageClipboard + HtmlClipboard>(
         &mut self,
-        clipboard: &mut OwnedClipboard,
+        clipboard: &mut C,
         state: &Arc<AppState>,
         snap: &super::super::state::MonitorSnapshot,
     ) {
@@ -262,9 +286,9 @@ impl MonitorLoopState {
     }
 
     /// イベント監視で加工処理を試みる
-    fn tick_event_processing(
+    fn tick_event_processing<C: TextClipboard + ImageClipboard + HtmlClipboard>(
         &mut self,
-        clipboard: &mut OwnedClipboard,
+        clipboard: &mut C,
         state: &Arc<AppState>,
         snap: &super::super::state::MonitorSnapshot,
     ) {
@@ -290,9 +314,9 @@ impl MonitorLoopState {
     ///
     /// 変更トークンが前回から進んでいなければ本文を読まない。テキストの無い画像は
     /// 本文で重複を判定できないため、トークンで変更を確認しないと同じ画像を加工し続ける
-    fn tick_polling_processing(
+    fn tick_polling_processing<C: TextClipboard + ImageClipboard + HtmlClipboard>(
         &mut self,
-        clipboard: &mut OwnedClipboard,
+        clipboard: &mut C,
         state: &Arc<AppState>,
         snap: &super::super::state::MonitorSnapshot,
     ) {
@@ -450,7 +474,9 @@ pub(super) fn sync_monitor_generation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::refiner::ClipboardIoError;
     use crate::security::ContentFingerprint;
+    use crate::test_helpers::InMemoryTextClipboard;
     use crate::tray::state::test_app_state;
 
     /// `last_written` を持つ状態と監視ループを生成する
@@ -506,6 +532,103 @@ mod tests {
             .clipboard_session()
             .with_processed_state(|ps| ps.matches_last_written("out"));
         assert!(remains);
+    }
+
+    /// 連続記録を有効にする前のコピーは記録せず、有効化後の再同期と重なったコピーは記録すること
+    #[test]
+    fn reset_records_only_copies_made_while_continuous_record_enabled() {
+        let state = Arc::new(test_app_state());
+        let mut monitor = MonitorLoopState::new();
+        let mut clipboard = InMemoryTextClipboard::with_text("initial");
+        monitor.reset_with_token(&mut clipboard, &state, 1);
+        monitor.tracked_generation = 1;
+
+        // 無効な間のコピーは、有効化の再同期で積まない
+        state.with_config_mut(|c| c.continuous_record_enabled = true);
+        let mut clipboard = InMemoryTextClipboard::with_text("before-enable");
+        monitor.reset_with_token(&mut clipboard, &state, 2);
+        assert_eq!(
+            state.clipboard_session().continuous_record_texts(),
+            Vec::<String>::new()
+        );
+
+        // 有効なままの再同期と重なったコピーは積む
+        let mut clipboard = InMemoryTextClipboard::with_text("while-enabled");
+        monitor.reset_with_token(&mut clipboard, &state, 3);
+        assert_eq!(
+            state.clipboard_session().continuous_record_texts(),
+            vec!["while-enabled".to_string()]
+        );
+    }
+
+    /// 本文の読み取り中に連続記録が有効化されるクリップボード
+    struct EnablingClipboard(Arc<AppState>);
+
+    impl TextClipboard for EnablingClipboard {
+        fn get_text(&mut self) -> Result<String, ClipboardIoError> {
+            self.0
+                .with_config_mut(|c| c.continuous_record_enabled = true);
+            self.0.monitor_generation.fetch_add(1, Ordering::SeqCst);
+            Ok("before-enable".to_string())
+        }
+
+        fn set_text(&mut self, _text: String) -> Result<(), ClipboardIoError> {
+            Ok(())
+        }
+    }
+
+    /// 再同期の途中で連続記録が有効化されても、次のループで再同期すること
+    #[test]
+    fn enabling_during_reset_requests_another_reset() {
+        let state = Arc::new(test_app_state());
+        state.monitor_generation.store(1, Ordering::SeqCst);
+        let mut monitor = MonitorLoopState::new();
+
+        monitor.reset_with_token(&mut EnablingClipboard(Arc::clone(&state)), &state, 1);
+
+        // 追跡中の世代が古いままになり、ティックは実行されない
+        assert_eq!(monitor.tracked_generation, 1);
+        assert!(!should_run_monitor_tick(&state, &monitor));
+    }
+
+    /// 連続記録を有効化した後の再同期が済むまで記録しないこと
+    #[test]
+    fn tick_does_not_record_before_reset_after_enabling() {
+        let state = Arc::new(test_app_state());
+        let mut monitor = MonitorLoopState::new();
+        let mut clipboard = InMemoryTextClipboard::with_text("before-enable");
+        monitor.reset_with_token(&mut clipboard, &state, 0);
+
+        state.with_config_mut(|c| c.continuous_record_enabled = true);
+        monitor.tick(&mut clipboard, &state);
+
+        assert_eq!(
+            state.clipboard_session().continuous_record_texts(),
+            Vec::<String>::new()
+        );
+    }
+
+    /// 無効にしてから再び有効にした場合も、無効な間のコピーは記録しないこと
+    #[test]
+    fn reenabling_does_not_record_copies_made_while_disabled() {
+        let state = Arc::new(test_app_state());
+        let mut monitor = MonitorLoopState::new();
+        let steps = [
+            (true, "first-enable"),
+            (false, "disable"),
+            (true, "before-reenable"),
+        ];
+
+        for (token, (enabled, text)) in (1..).zip(steps) {
+            state.with_config_mut(|c| c.continuous_record_enabled = enabled);
+            let mut clipboard = InMemoryTextClipboard::with_text(text);
+            monitor.reset_with_token(&mut clipboard, &state, token);
+        }
+
+        assert_eq!(
+            state.clipboard_session().continuous_record_texts(),
+            Vec::<String>::new()
+        );
     }
 
     /// 自動変換が無効な間は `last_written` を破棄すること

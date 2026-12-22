@@ -46,21 +46,22 @@ pub(crate) enum ClipboardTrigger {
 ///
 /// 世代更新とコピーが同じタイミングで重なった場合、トークンだけ進んで
 /// キューへ積まれないことがあるため、未観測の新規コピーのみ積む
+/// 前回の再同期で連続記録が無効だった場合は、有効化前のコピーのため積まない
 ///
 /// # Arguments
 /// * `state` - アプリケーションの共有状態
 /// * `text` - 再同期時に読み取ったクリップボード本文
 /// * `token_changed` - 前回トークンから変化した場合は `true`
 /// * `already_seen` - 再同期前に既に観測済みの本文だった場合は `true`
-/// * `initial_sync` - 監視開始直後の初回同期の場合は `true`
+/// * `was_recording` - 前回の再同期の時点で連続記録が有効だった場合は `true` (初回同期は `false`)
 pub(crate) fn recover_continuous_record_on_reset(
     state: &Arc<AppState>,
     text: &str,
     token_changed: bool,
     already_seen: bool,
-    initial_sync: bool,
+    was_recording: bool,
 ) {
-    if initial_sync
+    if !was_recording
         || !token_changed
         || already_seen
         || !state.with_config(|c| c.continuous_record_enabled)
@@ -772,7 +773,7 @@ mod tests {
             .clipboard_session()
             .record_clipboard_observed("existing");
 
-        recover_continuous_record_on_reset(&state, "existing", true, true, false);
+        recover_continuous_record_on_reset(&state, "existing", true, true, true);
 
         assert_eq!(
             state.clipboard_session().continuous_record_texts(),
@@ -780,13 +781,13 @@ mod tests {
         );
     }
 
-    /// 監視開始直後の初回同期では既存クリップボードを記録しないようにすること
+    /// 前回の再同期で無効だった場合 (初回同期を含む) は既存クリップボードを記録しないようにすること
     #[test]
-    fn recover_continuous_record_skips_initial_sync() {
+    fn recover_continuous_record_skips_when_not_recording() {
         let state = Arc::new(crate::tray::state::test_app_state());
         state.with_config_mut(|c| c.continuous_record_enabled = true);
 
-        recover_continuous_record_on_reset(&state, "startup", true, false, true);
+        recover_continuous_record_on_reset(&state, "startup", true, false, false);
 
         assert_eq!(
             state.clipboard_session().continuous_record_texts(),
@@ -800,7 +801,7 @@ mod tests {
         let state = Arc::new(crate::tray::state::test_app_state());
         state.with_config_mut(|c| c.continuous_record_enabled = true);
 
-        recover_continuous_record_on_reset(&state, "fresh-copy", true, false, false);
+        recover_continuous_record_on_reset(&state, "fresh-copy", true, false, true);
 
         assert_eq!(
             state.clipboard_session().continuous_record_texts(),
