@@ -451,11 +451,10 @@ fn table_rows_to_tsv(rows: &[Vec<String>], eol: &str) -> Option<String> {
 
 /// パイプ区切りのテーブル行をセルに分割する
 ///
-/// `\|` はエスケープとして `|` に戻す。GFM と同じく、インラインコード内の `|` も区切りとみなす
+/// 行頭・行末の区切りの `|` はセルに含めない。`\|` はエスケープとして `|` に戻す。GFM と同じく、インラインコード内の `|` も区切りとみなす
 fn split_table_row(line: &str) -> Vec<String> {
     let line = line.trim();
     let line = line.strip_prefix('|').unwrap_or(line);
-    let line = line.strip_suffix('|').unwrap_or(line);
 
     let chars: Vec<char> = line.chars().collect();
     let mut cells = Vec::new();
@@ -485,7 +484,10 @@ fn split_table_row(line: &str) -> Vec<String> {
             i += 1;
         }
     }
-    cells.push(current);
+    // 行末の区切りの後の空文字列はセルにしない。行末の `\|` は区切りではないため、走査前には取り除かない
+    if !current.is_empty() || cells.is_empty() {
+        cells.push(current);
+    }
 
     cells
 }

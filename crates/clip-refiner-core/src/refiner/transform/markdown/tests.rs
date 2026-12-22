@@ -246,6 +246,20 @@ fn test_markdown_table_to_excel_unescapes_pipe_in_code_span() {
     assert_eq!(markdown_table_to_excel(input), "Cmd\n`a | b`");
 }
 
+/// `markdown_table_to_excel`: 行末の `|` を省いた行でも、末尾のセルの `\|` を `|` に戻すこと
+#[test]
+fn test_markdown_table_to_excel_keeps_trailing_escaped_pipe() {
+    // 行末の区切りを省いた見出し行・データ行
+    let input = "a | b\\|\n---|---\nx | y\\|";
+    assert_eq!(markdown_table_to_excel(input), "a\tb|\nx\ty|");
+    // エスケープ済みの `|` の後に行末の区切りがある行
+    let input = "| a |\n|---|\n| y\\||";
+    assert_eq!(markdown_table_to_excel(input), "a\ny|");
+    // 偶数個のバックスラッシュに続く行末の `|` は区切り
+    let input = "| a |\n|---|\n| y\\\\|";
+    assert_eq!(markdown_table_to_excel(input), "a\ny\\");
+}
+
 /// `markdown_table_to_excel`: バックスラッシュが長く続くセルでも短時間で終わり、内容を維持すること
 #[test]
 fn test_markdown_table_to_excel_long_backslash_run() {
