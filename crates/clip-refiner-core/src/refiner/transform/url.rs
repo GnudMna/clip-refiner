@@ -54,7 +54,7 @@ pub fn url_decode(input: &str) -> Result<String, std::str::Utf8Error> {
 /// テキストに含まれるURLからUTMパラメータ(計測用パラメータ)を除去する
 ///
 /// `?` から始まるクエリ文字列の計測用パラメータをすべて取り除く
-/// 対象は URL の `?` のみで、`What?utm_source=1` のような URL でない文字列は変更しない (`is_url_like` を参照)
+/// 対象は URL の `?` のみで、`What?utm_source=1` のような URL でない文字列は変更しない (`UrlWordScanner` を参照)
 /// クエリの終わりは、空白・日本語の句読点・対応する `(` のない `)`・`>` `<` `"` `'` `` ` `` のいずれかが現れた位置とし、末尾の句読点は含めない
 /// 非 ASCII 文字は、`?q=日本&...` のようにクエリの値として続く場合だけクエリに含め、`xを参照` のような URL 直後の文章は含めない
 /// 対象は `utm_` で始まるキーと、広告のクリックID (`fbclid` / `gclid` など)
@@ -71,29 +71,25 @@ pub fn remove_utm_params(input: &str) -> Cow<'_, str> {
     // `input` のうち `output` へ未コピーの範囲の開始位置
     let mut copied = 0;
     let mut search = 0;
+    let mut words = UrlWordScanner::new(input);
 
     while let Some(offset) = input[search..].find('?') {
         let start = search + offset;
         let (end, scanned) = query_end(input, start + 1);
-        // クエリは `#` の手前まで。フラグメント内の `?` は次の探索で別のクエリとして扱う
-        let query_stop = input[start + 1..end]
-            .find('#')
-            .map_or(end, |hash| start + 1 + hash);
-        // `is_url_like` は単語を遡って調べるため、除去対象があるときだけ評価する
-        if let Some(cleaned) = remove_utm_from_query(&input[start + 1..query_stop])
-            && is_url_like(&input[..start])
+        if let Some(cleaned) = remove_utm_from_query(&input[start + 1..end])
+            && words.is_url_like_before(start)
         {
             let output = output.get_or_insert_with(|| String::with_capacity(input.len()));
             output.push_str(&input[copied..start]);
             output.push_str(&cleaned);
-            copied = query_stop;
+            copied = end;
         }
         search = if end == start + 1 {
-            // クエリが空なら、走査した範囲は末尾に除かれる句読点だけ。中の `?` も空クエリになるため読み飛ばす
+            // クエリが空なら、走査した範囲は末尾から除いた句読点だけ。中の `?` も空クエリになるため読み飛ばす
             // (`?` が続く入力で走査を繰り返して二乗の時間になるのを防ぐ)
             scanned
         } else {
-            query_stop
+            end
         };
     }
 
@@ -142,25 +138,75 @@ fn is_url_boundary(c: char) -> bool {
     c.is_whitespace() || matches!(c, '>' | '<' | '"' | '\'' | '`') || is_wide_punctuation(c)
 }
 
-/// `?` の直前までのテキストが URL の一部とみなせるか判定する
+/// `?` の直前までのテキストが URL の一部とみなせるかを、前から順に走査しながら判定する
 ///
-/// `?` を含む単語が `/` を含む (`https://` やパス) か `www.` で始まる場合に URL とみなす
-/// `What?utm_source=1` のような通常の文章は対象外
-///
-/// # Arguments
-/// * `before` - 対象の `?` より前のテキスト全体
-///
-/// # Returns
-/// * `bool` - URL の一部とみなせる場合は `true`
-fn is_url_like(before: &str) -> bool {
-    let word = before.rsplit(is_url_boundary).next().unwrap_or("");
-    // 日本語の文章に直接続く `www.` も拾うため、最後の非 ASCII 文字より後ろで判定する
-    let ascii_tail = word.rsplit(|c: char| !c.is_ascii()).next().unwrap_or("");
-    word.contains('/')
-        || ascii_tail
-            .get(..4)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
-        || is_bare_host(ascii_tail)
+/// `?` ごとに単語の先頭まで遡ると、`?` が続く 1 単語で二乗の時間になるため、単語の状態を引き継ぐ
+struct UrlWordScanner<'a> {
+    input: &'a str,
+    /// 走査済みの範囲の終了位置
+    pos: usize,
+    /// 走査中の単語が `/` を含むかどうか
+    has_slash: bool,
+    /// 単語のうち、最後の非 ASCII 文字より後ろの開始位置
+    ///
+    /// 日本語の文章に直接続く `www.` やホスト名も拾うため、この位置から判定する
+    ascii_tail: usize,
+    /// `ascii_tail` 以降に `?` を含むかどうか
+    tail_has_question: bool,
+}
+
+impl<'a> UrlWordScanner<'a> {
+    /// `input` の先頭から走査する状態を作る
+    fn new(input: &'a str) -> Self {
+        Self {
+            input,
+            pos: 0,
+            has_slash: false,
+            ascii_tail: 0,
+            tail_has_question: false,
+        }
+    }
+
+    /// `end` の直前までのテキストが URL の一部とみなせるか判定する
+    ///
+    /// 直前の単語が `/` を含む (`https://` やパス) か `www.` で始まるか、ホスト名だけの場合に URL とみなす
+    /// `What?utm_source=1` のような通常の文章は対象外
+    ///
+    /// # Arguments
+    /// * `end` - 対象の `?` の位置。前回の呼び出し以降の位置を渡す
+    ///
+    /// # Returns
+    /// * `bool` - URL の一部とみなせる場合は `true`
+    fn is_url_like_before(&mut self, end: usize) -> bool {
+        self.advance(end);
+        let tail = &self.input[self.ascii_tail..end];
+        self.has_slash
+            || tail
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
+            // `?` を含む文字列はホスト名にならない。先に除き、同じ範囲を `?` ごとに調べ直さないようにする
+            || (!self.tail_has_question && is_bare_host(tail))
+    }
+
+    /// `end` の直前まで走査を進める
+    fn advance(&mut self, end: usize) {
+        for (offset, c) in self.input[self.pos..end].char_indices() {
+            let is_boundary = is_url_boundary(c);
+            if is_boundary {
+                self.has_slash = false;
+            }
+            if is_boundary || !c.is_ascii() {
+                self.ascii_tail = self.pos + offset + c.len_utf8();
+                self.tail_has_question = false;
+            }
+            match c {
+                '/' => self.has_slash = true,
+                '?' => self.tail_has_question = true,
+                _ => {}
+            }
+        }
+        self.pos = end;
+    }
 }
 
 /// スキームも `/` も `www.` もないホスト名 (`example.com` / `example.com:8080`) か判定する
@@ -184,17 +230,22 @@ fn is_bare_host(word: &str) -> bool {
             .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
-/// クエリ文字列(フラグメントを含む)の終了位置を返す
+/// クエリ文字列の終了位置を返す
+///
+/// クエリは `#` の手前まで。フラグメント内の `?` は呼び出し側が別のクエリとして扱う
 ///
 /// # Arguments
 /// * `input` - 対象のテキスト全体
 /// * `from` - `?` の直後の位置
 ///
 /// # Returns
-/// * `(usize, usize)` - (終了位置 (排他。文末の句読点は含めない), 句読点のトリム前の終了位置)
+/// * `(usize, usize)` - (終了位置 (排他。文末の句読点は含めない。`#` の手前の句読点は含める), 句読点のトリム前の終了位置)
 fn query_end(input: &str, from: usize) -> (usize, usize) {
     let rest = &input[from..];
     let len = query_len(rest);
+    if rest[len..].starts_with('#') {
+        return (from + len, from + len);
+    }
     let trimmed = rest[..len].trim_end_matches(['.', ',', ';', ':', '!', '?']);
     // 末尾の `&amp;` の `;` は句読点ではなく区切りの一部なので含める
     if trimmed.ends_with("&amp") && rest[trimmed.len()..len].starts_with(';') {
@@ -203,8 +254,9 @@ fn query_end(input: &str, from: usize) -> (usize, usize) {
     (from + trimmed.len(), from + len)
 }
 
-/// 区切り文字が現れるまでのクエリの長さを返す (句読点のトリム前)
+/// 区切り文字か `#` が現れるまでのクエリの長さを返す (句読点のトリム前)
 ///
+/// `#` より後ろを走査しないことで、`?a#` が続く入力で走査を繰り返して二乗の時間になるのを防ぐ
 /// `(` と対応する `)` は URL の一部とする。非 ASCII 文字の連続は、直前が `=` `&` などの区切り、
 /// または直後が `&` `#` `=` の場合だけ URL の一部とし、`xを参照` のような URL 直後の文章は含めない
 fn query_len(rest: &str) -> usize {
@@ -216,13 +268,14 @@ fn query_len(rest: &str) -> usize {
             '(' => depth += 1,
             ')' if depth == 0 => return index,
             ')' => depth -= 1,
+            '#' => return index,
             _ if is_url_boundary(c) => return index,
             _ if !c.is_ascii() => {
                 let run_end = rest[index..]
                     .find(|ch: char| ch.is_ascii() || is_url_boundary(ch))
                     .map_or(rest.len(), |offset| index + offset);
                 let after = rest[run_end..].chars().next();
-                let continues = matches!(prev, Some('=' | '&' | '?' | '#' | '/' | ';'))
+                let continues = matches!(prev, Some('=' | '&' | '?' | '/' | ';'))
                     || matches!(after, Some('&' | '#' | '='));
                 if !continues {
                     return index;
@@ -543,6 +596,60 @@ mod tests {
         let input = format!("https://e.com/{marks} https://e.com/?utm_source=a&id=1");
         let expected = format!("https://e.com/{marks} https://e.com/?id=1");
         assert_eq!(remove_utm_params(&input), expected);
+    }
+
+    /// `?` と `#` が 1 単語の中で長く続く入力でも短時間で終わること
+    #[test]
+    fn test_remove_utm_params_many_fragments() {
+        let start = std::time::Instant::now();
+        // 除去対象がない場合
+        for unit in ["?a#", "?#"] {
+            let input = unit.repeat(200_000);
+            assert!(
+                matches!(remove_utm_params(&input), Cow::Borrowed(_)),
+                "{unit}"
+            );
+        }
+        // 除去対象があり、URL かどうかの判定も繰り返す場合
+        let fragments = "?utm_a=1#".repeat(60_000);
+        assert!(matches!(remove_utm_params(&fragments), Cow::Borrowed(_)));
+        let labels = "a.".repeat(100_000);
+        let input = format!("{labels}{fragments}");
+        assert!(matches!(remove_utm_params(&input), Cow::Borrowed(_)));
+        assert_eq!(
+            remove_utm_params(&format!("https://e.com/{fragments}")),
+            format!("https://e.com/{}", "#".repeat(60_000))
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    /// 1 単語に `?` が複数あっても、それぞれの位置で URL かどうかを判定すること
+    #[test]
+    fn test_remove_utm_params_multiple_queries_in_word() {
+        // フラグメント内のクエリも除去する
+        assert_eq!(
+            remove_utm_params("https://a.com/?utm_a=1#/p?utm_b=2&id=1"),
+            "https://a.com/#/p?id=1"
+        );
+        assert_eq!(
+            remove_utm_params("www.a.com?utm_a=1#x?utm_b=2"),
+            "www.a.com#x"
+        );
+        // 2 つ目の `?` の前は `?` を含むため、ホスト名だけの URL とみなさない
+        assert_eq!(
+            remove_utm_params("a.com?utm_a=1#b.com?utm_b=2"),
+            "a.com#b.com?utm_b=2"
+        );
+        // 区切りの後は、前の単語の `/` を引き継がない
+        assert_eq!(
+            remove_utm_params("https://a.com/?utm_a=1 What?utm_b=2 b.com?utm_c=3"),
+            "https://a.com/ What?utm_b=2 b.com"
+        );
+        // `#` の手前の句読点はクエリに含める
+        assert_eq!(
+            remove_utm_params("https://a.com/?utm_a=1.#top"),
+            "https://a.com/#top"
+        );
     }
 
     /// URLを含む文章でも、URL以外の文字列を失わずUTMパラメータだけを除去すること

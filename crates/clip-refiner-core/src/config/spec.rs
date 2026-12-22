@@ -292,6 +292,7 @@ fn processing_limit_needles() -> Vec<String> {
         format_mib(consts::MAX_CLIPBOARD_TEXT_BYTES),
         format_mib(consts::MAX_PARSER_INPUT_BYTES),
         format!("{} 階層", consts::MAX_HTML_NESTING_DEPTH),
+        format!("{} 階層", consts::MAX_YAML_NESTING_DEPTH),
         format_kib(consts::MAX_REGEX_PATTERN_BYTES),
         format!("{} 件", consts::MAX_REGEX_PRESETS),
         format!("{} 件", consts::MAX_REGEX_STEPS_PER_PRESET),

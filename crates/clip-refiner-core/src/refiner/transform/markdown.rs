@@ -463,15 +463,19 @@ fn split_table_row(line: &str) -> Vec<String> {
     let mut i = 0;
 
     while let Some(&ch) = chars.get(i) {
-        if ch == '\\' && backslash_run_before_pipe(&chars[i..]).is_some() {
-            // `|` 直前のバックスラッシュ列: 奇数個なら `|` はエスケープ済み、偶数個なら区切り
-            let run = backslash_run_before_pipe(&chars[i..]).unwrap_or(0);
-            current.extend(std::iter::repeat_n('\\', run / 2));
-            if run % 2 == 1 {
-                current.push('|');
-                i += run + 1;
+        if ch == '\\' {
+            // 連続するバックスラッシュはまとめて読み進める (1 文字ごとに数え直して二乗の時間になるのを防ぐ)
+            let run = chars[i..].iter().take_while(|&&c| c == '\\').count();
+            i += run;
+            if chars.get(i) == Some(&'|') {
+                // `|` 直前のバックスラッシュ列: 奇数個なら `|` はエスケープ済み、偶数個なら区切り
+                current.extend(std::iter::repeat_n('\\', run / 2));
+                if run % 2 == 1 {
+                    current.push('|');
+                    i += 1;
+                }
             } else {
-                i += run;
+                current.extend(std::iter::repeat_n('\\', run));
             }
         } else if ch == '|' {
             cells.push(std::mem::take(&mut current));
@@ -484,12 +488,6 @@ fn split_table_row(line: &str) -> Vec<String> {
     cells.push(current);
 
     cells
-}
-
-/// 先頭から連続するバックスラッシュの直後が `|` なら、その連続数を返す
-fn backslash_run_before_pipe(chars: &[char]) -> Option<usize> {
-    let run = chars.iter().take_while(|&&ch| ch == '\\').count();
-    (chars.get(run) == Some(&'|')).then_some(run)
 }
 
 /// 区切り行 (`|---|`, `|:---:|` など) かどうかを判定する

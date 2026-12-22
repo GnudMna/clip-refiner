@@ -240,7 +240,13 @@ fn normalize_input(input: &str) -> Cow<'_, str> {
     let mut rest = half.as_str();
     while let Some(start) = rest.find('(') {
         let after = &rest[start + 1..];
-        let weekday_end = after.find(')').filter(|end| is_weekday(&after[..*end]));
+        // 曜日の表記に収まる範囲だけで `)` を探す (`(` ごとに末尾まで探して二乗の時間になるのを防ぐ)
+        let weekday_end = after
+            .char_indices()
+            .take(WEEKDAY_MAX_CHARS + 1)
+            .find(|&(_, c)| c == ')')
+            .map(|(end, _)| end)
+            .filter(|&end| is_weekday(&after[..end]));
         if let Some(end) = weekday_end {
             out.push_str(&rest[..start]);
             rest = &after[end + 1..];
@@ -256,6 +262,9 @@ fn normalize_input(input: &str) -> Cow<'_, str> {
     out.push_str(rest);
     Cow::Owned(out)
 }
+
+/// 曜日の表記 (`水曜日`) の最大文字数
+const WEEKDAY_MAX_CHARS: usize = 3;
 
 /// 曜日の表記 (`水`・`水曜`・`水曜日`) かどうかを判定する
 ///

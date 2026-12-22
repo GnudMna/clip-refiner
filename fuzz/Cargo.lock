@@ -90,6 +90,7 @@ dependencies = [
  "strum",
  "thiserror",
  "tracing",
+ "unsafe-libyaml-norway",
 ]
 
 [[package]]

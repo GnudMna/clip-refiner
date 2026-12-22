@@ -332,6 +332,15 @@ fn test_excel_serial() {
     assert_eq!(to_datetime_string_utc("60.0"), "1970-01-01 00:01:00.000");
 }
 
+/// `(` が長く続く行でも短時間で終わり、元の文字列を返すこと
+#[test]
+fn test_to_datetime_string_many_parens() {
+    let input = "(".repeat(400_000);
+    let start = std::time::Instant::now();
+    assert!(matches!(to_datetime_string(&input), Cow::Borrowed(_)));
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}
+
 /// 曜日付き・全角文字・ドット区切り・区切りなしの日時を変換すること
 #[test]
 fn test_normalized_and_compact_formats() {

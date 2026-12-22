@@ -530,6 +530,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "tracing",
+ "unsafe-libyaml-norway",
  "windows",
  "zeroize",
 ]

@@ -246,6 +246,24 @@ fn test_markdown_table_to_excel_unescapes_pipe_in_code_span() {
     assert_eq!(markdown_table_to_excel(input), "Cmd\n`a | b`");
 }
 
+/// `markdown_table_to_excel`: バックスラッシュが長く続くセルでも短時間で終わり、内容を維持すること
+#[test]
+fn test_markdown_table_to_excel_long_backslash_run() {
+    let run = "\\".repeat(200_000);
+    let start = std::time::Instant::now();
+    // 直後が `|` でなければそのまま残す
+    assert_eq!(
+        markdown_table_to_excel(&format!("| H |\n|---|\n| {run}x |")),
+        format!("H\n{run}x")
+    );
+    // 直後が `|` なら半分に戻す (偶数個なので `|` は区切り)
+    assert_eq!(
+        markdown_table_to_excel(&format!("| H | I |\n|---|---|\n| {run}|x |")),
+        format!("H\tI\n{}\tx", "\\".repeat(100_000))
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}
+
 /// `excel_to_markdown_table`: バッククォートと `|` を含むセルが往復で元に戻ること
 #[test]
 fn test_markdown_excel_roundtrip_backtick_pipe() {

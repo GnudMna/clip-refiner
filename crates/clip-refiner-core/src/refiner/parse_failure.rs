@@ -10,6 +10,8 @@ pub enum ParseFailure {
     InvalidJson,
     /// YAML として不正な入力
     InvalidYaml,
+    /// YAML のマッピング・配列の入れ子が `MAX_YAML_NESTING_DEPTH` を超えている
+    YamlNestingTooDeep,
     /// 同じオブジェクトにキーが重複している
     DuplicateKey,
     /// YAML の `.inf` / `.nan` など、JSON で表現できない数値を含む
@@ -31,6 +33,9 @@ impl ParseFailure {
         match self {
             Self::InvalidJson => "JSON として解釈できないため加工しませんでした",
             Self::InvalidYaml => "YAML として解釈できないため加工しませんでした",
+            Self::YamlNestingTooDeep => {
+                "YAML の入れ子が上限 (128 階層) を超えているため加工しませんでした"
+            }
             Self::DuplicateKey => "キーが重複しているため加工しませんでした",
             Self::NonFiniteNumber => {
                 "YAML の .inf / .nan は JSON で表現できないため加工しませんでした"
