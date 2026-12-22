@@ -134,11 +134,13 @@ fn number_spans(text: &str) -> Vec<Range<usize>> {
 /// `serde_json` が指数部を書き換える数値か
 ///
 /// `E` は `e` に、符号のない指数は `+` 付きに変わる
+/// JSON の数値として不正な表記 (`01E5` など) は、置き換えると正しい数値に化けるため対象外とする
 fn exponent_is_rewritten(token: &str) -> bool {
     let Some(i) = token.find(['e', 'E']) else {
         return false;
     };
-    token.as_bytes()[i] == b'E' || !token[i + 1..].starts_with(['+', '-'])
+    let rewritten = token.as_bytes()[i] == b'E' || !token[i + 1..].starts_with(['+', '-']);
+    rewritten && token.parse::<Number>().is_ok()
 }
 
 /// 指数部が書き換わる数値を、読み取りの間だけ別の数値へ置き換える状態
@@ -147,14 +149,14 @@ struct ExponentMask {
     masked: String,
     /// 置き換えた数値の元の表記 (置き換え番号の順)
     originals: Vec<String>,
-    /// 置き換え後の数値の仮数部を構成する `9` の個数
-    nines: usize,
+    /// 置き換え後の数値の仮数部
+    marker: String,
 }
 
 impl ExponentMask {
     /// 指数部が書き換わる数値があれば、置き換えた状態を作る
     ///
-    /// 置き換え後の数値は、入力のどの数字の連なりよりも長い `9` の連続で始め、
+    /// 置き換え後の数値は `<仮数部>e+<置き換え番号>` の形にする。仮数部には入力の数値が使っていない値を選び、
     /// 元から入力にある数値と区別できるようにする
     ///
     /// # Arguments
@@ -170,13 +172,7 @@ impl ExponentMask {
         {
             return None;
         }
-        let longest_run = text
-            .as_bytes()
-            .split(|b| !b.is_ascii_digit())
-            .map(<[u8]>::len)
-            .max()
-            .unwrap_or(0);
-        let nines = longest_run + 1;
+        let marker = unused_mantissa(text, &spans);
         let mut masked = String::with_capacity(text.len());
         let mut originals = Vec::new();
         let mut last = 0;
@@ -186,7 +182,7 @@ impl ExponentMask {
                 continue;
             }
             masked.push_str(&text[last..span.start]);
-            masked.push_str(&"9".repeat(nines));
+            masked.push_str(&marker);
             masked.push_str("e+");
             masked.push_str(&originals.len().to_string());
             originals.push(token.to_owned());
@@ -196,7 +192,7 @@ impl ExponentMask {
         Some(Self {
             masked,
             originals,
-            nines,
+            marker,
         })
     }
 
@@ -208,13 +204,12 @@ impl ExponentMask {
     /// # Returns
     /// * `String` - 元の数値表記へ戻した JSON
     fn restore(&self, pretty: &str) -> String {
-        let marker = "9".repeat(self.nines);
         let mut out = String::with_capacity(pretty.len());
         let mut last = 0;
         for span in number_spans(pretty) {
             let token = &pretty[span.clone()];
             let original = token
-                .strip_prefix(&marker)
+                .strip_prefix(self.marker.as_str())
                 .and_then(|rest| rest.strip_prefix("e+"))
                 .and_then(|index| index.parse::<usize>().ok())
                 .and_then(|index| self.originals.get(index));
@@ -226,6 +221,32 @@ impl ExponentMask {
         }
         out.push_str(&pretty[last..]);
         out
+    }
+}
+
+/// 入力の `<仮数部>e+<指数部>` の形の数値が使っていない、最も小さい正の整数を返す
+///
+/// 使われている仮数部の個数は入力の長さで抑えられるため、戻り値は数桁に収まる
+///
+/// # Arguments
+/// * `text` - JSON 文字列
+/// * `spans` - `text` の数値トークンの範囲
+///
+/// # Returns
+/// * `String` - 置き換え後の数値の仮数部
+fn unused_mantissa(text: &str, spans: &[Range<usize>]) -> String {
+    let used: HashSet<&str> = spans
+        .iter()
+        .filter_map(|s| text[s.clone()].split_once("e+"))
+        .map(|(mantissa, _)| mantissa)
+        .collect();
+    let mut n = 1_usize;
+    loop {
+        let candidate = n.to_string();
+        if !used.contains(candidate.as_str()) {
+            return candidate;
+        }
+        n += 1;
     }
 }
 
