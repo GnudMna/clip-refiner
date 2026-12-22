@@ -361,6 +361,7 @@ fn handle_menu_event_mode_selection_disables_continuous_record() {
         c.auto_refine_enabled = false;
         c.continuous_record_enabled = true;
     });
+    ctx.state().enqueue_continuous_record("secret");
     let mut control_flow = ControlFlow::Wait;
 
     let id = ctx
@@ -382,6 +383,8 @@ fn handle_menu_event_mode_selection_disables_continuous_record() {
     assert!(ctx.state().with_config(|c| c.auto_refine_enabled));
     assert!(!ctx.state().with_config(|c| c.continuous_record_enabled));
     assert!(!ctx.menu().continuous_record.enabled_item.is_checked());
+    // 無効化に伴い記録済みのテキストは消去される
+    assert_eq!(ctx.state().clipboard_session().continuous_record_len(), 0);
 }
 
 /// 連続記録メニューから直近 1 件を取り消せるようにすること
@@ -518,4 +521,25 @@ fn handle_menu_event_regex_preset_switches_active() {
             .iter()
             .any(|(item, id)| id == "a" && !item.is_checked())
     );
+}
+
+/// トレイから履歴を無効にすると記録済みの履歴が消去されること
+#[test]
+fn handle_menu_event_history_disabled_clears_history() {
+    let ctx = TrayTestContext::with_config(|c| c.history_enabled = true);
+    ctx.state().add_to_history("secret");
+    let mut control_flow = ControlFlow::Wait;
+
+    ctx.menu().history.enabled_item.set_checked(false);
+    handle_menu_event(
+        &menu_event(ctx.menu().history.enabled_item.id()),
+        ctx.menu(),
+        ctx.state(),
+        ctx.worker(),
+        None,
+        &mut control_flow,
+    );
+
+    assert!(!ctx.state().with_config(|c| c.history_enabled));
+    assert_eq!(ctx.state().clipboard_session().history_len(), 0);
 }

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use super::outcome::PatchApplyOutcome;
 use crate::tray::dispatch;
+use crate::tray::event::set_history_enabled;
 use crate::tray::menu::TrayMenu;
 use crate::tray::settings::ipc::SettingsPatch;
 use crate::tray::state::AppState;
@@ -18,7 +19,7 @@ pub(super) fn apply_history_patch(
     config_dirty: &mut bool,
 ) {
     if let Some(history_enabled) = patch.history_enabled {
-        state.with_config_mut(|c| c.history_enabled = history_enabled);
+        set_history_enabled(state, history_enabled);
         menu.history.enabled_item.set_checked(history_enabled);
         *config_dirty = true;
         outcome.bump_monitor = true;
@@ -49,6 +50,29 @@ mod tests {
     use super::*;
     use crate::consts;
     use crate::test_helpers::TrayTestContext;
+
+    /// 履歴を無効にするパッチで記録済みの履歴を消去すること
+    #[test]
+    fn history_disable_patch_clears_history() {
+        let ctx = TrayTestContext::with_config(|c| c.history_enabled = true);
+        ctx.state().add_to_history("secret");
+        let patch = SettingsPatch {
+            history_enabled: Some(false),
+            ..SettingsPatch::default()
+        };
+        let mut outcome = PatchApplyOutcome::default();
+        let mut config_dirty = false;
+
+        apply_history_patch(
+            &patch,
+            ctx.state(),
+            ctx.menu(),
+            &mut outcome,
+            &mut config_dirty,
+        );
+
+        assert_eq!(ctx.state().clipboard_session().history_len(), 0);
+    }
 
     /// 履歴件数パッチが `normalize` でクランプされるようにすること
     #[test]

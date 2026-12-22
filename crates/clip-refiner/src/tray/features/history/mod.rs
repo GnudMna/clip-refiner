@@ -5,4 +5,4 @@
 mod event;
 mod menu;
 
-pub(crate) use event::handle_history_event;
+pub(crate) use event::{handle_history_event, set_history_enabled};

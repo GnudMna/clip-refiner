@@ -6,6 +6,20 @@ use crate::tray::menu::TrayMenu;
 use crate::tray::state::{AppState, LockExt};
 use crate::tray::worker::{ClipboardCommand, ClipboardWorkerHandle};
 
+/// 履歴の有効・無効を設定し、無効にする場合は記録済みの履歴を消去する
+///
+/// メニューの更新と設定ファイルへの保存は呼び出し側で行う
+///
+/// # Arguments
+/// * `state` - アプリケーションの共有状態
+/// * `enabled` - 履歴を有効にする場合は `true`
+pub(crate) fn set_history_enabled(state: &AppState, enabled: bool) {
+    state.with_config_mut(|c| c.history_enabled = enabled);
+    if !enabled {
+        state.clipboard_session().clear_history();
+    }
+}
+
 /// クリップボード履歴に関連するメニューイベント(有効化切替、消去、過去項目の選択)を処理する
 ///
 /// # Arguments
@@ -24,7 +38,7 @@ pub(crate) fn handle_history_event(
 ) -> bool {
     if id == menu.history.enabled_item.id() {
         let enabled = menu.history.enabled_item.is_checked();
-        state.with_config_mut(|c| c.history_enabled = enabled);
+        set_history_enabled(state, enabled);
         state.save_config();
         bump_monitor_generation(state);
         if let Err(err) = menu.refresh_history(state) {
