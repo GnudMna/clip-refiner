@@ -128,7 +128,7 @@ pub(crate) fn doc_regex_presets() -> String {
 /// ホットキーセクション見出しを返す
 pub(crate) fn section_hotkeys() -> String {
     format!(
-        "グローバルホットキー (\"{}\" 形式。変更後は数秒以内に自動反映)",
+        "グローバルホットキー (\"{}\" 形式。空文字で無効。変更後は数秒以内に自動反映)",
         consts::DEFAULT_HOTKEY_QUICK_SELECTOR
     )
 }

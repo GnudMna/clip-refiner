@@ -66,6 +66,8 @@ pub(crate) fn shortcut_list_entries(
             label: "終了".to_string(),
         },
     ];
+    // 無効化した割り当ては一覧に出さない
+    entries.retain(|entry| !entry.binding.is_empty());
     for (index, mode) in favorite_modes.iter().enumerate() {
         if let Some(binding) = hotkeys.favorite_slot_binding(index) {
             entries.push(ShortcutEntry {
@@ -183,6 +185,21 @@ mod tests {
         let resolved = resolve_favorite_slot_hotkeys(&hotkeys, 2, &reserved);
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].0, 1);
+    }
+
+    /// 無効にした固定ホットキーはショートカット一覧に含めないこと
+    #[test]
+    fn shortcut_list_omits_disabled_fixed_hotkeys() {
+        let hotkeys = HotkeySettings {
+            quit: String::new(),
+            ..HotkeySettings::default()
+        };
+
+        let entries = shortcut_list_entries(&hotkeys, &[]);
+
+        // 無効にした「終了」だけが抜け、ほかの固定割り当ては残る
+        assert!(!entries.iter().any(|entry| entry.label == "終了"));
+        assert_eq!(entries.len(), 9);
     }
 
     /// お気に入り登録後のショートカット一覧にスロットが反映されるようにすること

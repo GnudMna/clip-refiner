@@ -9,7 +9,8 @@ use crate::consts;
 // ======================================================================
 /// グローバルホットキーの割り当て
 ///
-/// 各フィールドは `Alt+Shift+S` 形式の文字列で指定する
+/// 各フィールドは `Alt+Shift+S` 形式の文字列で指定し、空文字はその割り当てを無効にする
+/// キーを省略した固定割り当てはデフォルト値になる
 ///
 /// TOML は `snake_case`、設定 UI の JSON は `camelCase` でやり取りする
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

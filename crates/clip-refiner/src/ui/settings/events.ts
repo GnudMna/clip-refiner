@@ -499,9 +499,7 @@ function bindShortcutsEvents(): void {
             const value = element ? element.value.trim() : '';
             favoriteSlotBindings.push(value);
             if (element) {
-                const validation = SettingsSharedLogic.validateHotkeyBinding(value, {
-                    allowEmpty: true,
-                });
+                const validation = SettingsSharedLogic.validateHotkeyBinding(value);
                 element.classList.toggle('is-invalid', !validation.valid);
                 if (!validation.valid) {
                     valid = false;

@@ -145,19 +145,12 @@ const SettingsSharedLogic = (function () {
     /**
      * ホットキー文字列がクライアント側で妥当か判定する
      *
-     * 空文字はお気に入りスロットの無効化のみ許可する
+     * 空文字は割り当ての無効化として許可する
      */
-    function validateHotkeyBinding(
-        binding: string,
-        options?: { allowEmpty?: boolean }
-    ): { valid: boolean; message: string } {
-        const opts = options || {};
+    function validateHotkeyBinding(binding: string): { valid: boolean; message: string } {
         const trimmed = String(binding || '').trim();
         if (!trimmed) {
-            if (opts.allowEmpty) {
-                return { valid: true, message: '' };
-            }
-            return { valid: false, message: 'ホットキーを入力してください' };
+            return { valid: true, message: '' };
         }
 
         // 末尾の `+` が区切りでなくキー自体の場合 (`Ctrl++` / `+`) は `Plus` として扱う

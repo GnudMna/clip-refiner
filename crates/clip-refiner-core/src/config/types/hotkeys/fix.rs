@@ -148,6 +148,20 @@ mod tests {
         assert!(message.contains(consts::DEFAULT_HOTKEY_AUTO_REFINE));
     }
 
+    /// 空文字の固定ホットキーはデフォルトへ戻さず無効のまま維持すること
+    #[test]
+    fn empty_fixed_hotkey_stays_disabled() {
+        let mut hotkeys = HotkeySettings {
+            quit: String::new(),
+            undo: "  ".to_string(),
+            ..HotkeySettings::default()
+        };
+        let fixes = hotkeys.fix_invalid();
+        assert_eq!(fixes.len(), 0);
+        assert_eq!(hotkeys.quit, "");
+        assert_eq!(hotkeys.undo, "");
+    }
+
     /// 重複する固定ホットキーの修正メッセージを組み立てられるようにすること
     #[test]
     fn format_duplicate_fix_message() {

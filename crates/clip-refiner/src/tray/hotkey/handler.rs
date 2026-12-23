@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use global_hotkey::GlobalHotKeyEvent;
+use global_hotkey::hotkey::HotKey;
 use tao::event_loop::{ControlFlow, EventLoopWindowTarget};
 
 use super::super::dispatch;
@@ -51,6 +52,11 @@ pub struct HotkeyEventContext<'a> {
 // ======================================================================
 // イベント処理
 // ======================================================================
+/// 受信した ID が割り当て済みホットキーのものかを返す。無効化した割り当ては一致しない
+fn is_pressed(hotkey: Option<HotKey>, id: u32) -> bool {
+    hotkey.is_some_and(|hotkey| hotkey.id() == id)
+}
+
 impl HotkeyHandler {
     /// 受信したホットキーイベントを解析し、対応するアクションを実行する
     ///
@@ -62,23 +68,23 @@ impl HotkeyHandler {
             return;
         }
 
-        if event.id == self.quick_selector_hotkey.id() {
+        if is_pressed(self.quick_selector_hotkey, event.id) {
             Self::handle_quick_selector_hotkey(ctx);
-        } else if event.id == self.notification_hotkey.id() {
+        } else if is_pressed(self.notification_hotkey, event.id) {
             Self::toggle_notification(ctx);
-        } else if event.id == self.auto_refine_hotkey.id() {
+        } else if is_pressed(self.auto_refine_hotkey, event.id) {
             Self::toggle_auto_refine(ctx);
-        } else if event.id == self.continuous_record_hotkey.id() {
+        } else if is_pressed(self.continuous_record_hotkey, event.id) {
             Self::toggle_continuous_record(ctx);
-        } else if event.id == self.continuous_record_undo_hotkey.id() {
+        } else if is_pressed(self.continuous_record_undo_hotkey, event.id) {
             Self::undo_last_continuous_record(ctx);
-        } else if event.id == self.continuous_record_paste_hotkey.id() {
+        } else if is_pressed(self.continuous_record_paste_hotkey, event.id) {
             Self::paste_continuous_record(ctx);
-        } else if event.id == self.quit_hotkey.id() {
+        } else if is_pressed(self.quit_hotkey, event.id) {
             *ctx.control_flow = ControlFlow::Exit;
-        } else if event.id == self.undo_hotkey.id() {
+        } else if is_pressed(self.undo_hotkey, event.id) {
             dispatch::send_clipboard_command(ctx.clipboard_worker, ClipboardCommand::Undo);
-        } else if event.id == self.clip_selector_hotkey.id() {
+        } else if is_pressed(self.clip_selector_hotkey, event.id) {
             Self::handle_clip_selector_hotkey(ctx);
         } else if self.handle_ocr_hotkey_if_pressed(event.id, ctx) {
         } else if let Some(slot_index) = self.favorite_slot_for_hotkey(event.id) {
@@ -195,7 +201,7 @@ impl HotkeyHandler {
         hotkey_id: u32,
         ctx: &mut HotkeyEventContext<'_>,
     ) -> bool {
-        if hotkey_id != self.ocr_hotkey.id() {
+        if !is_pressed(self.ocr_hotkey, hotkey_id) {
             return false;
         }
         Self::handle_ocr_hotkey(ctx);
