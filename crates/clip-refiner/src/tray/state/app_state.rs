@@ -11,7 +11,9 @@ use super::menu_snapshot::MenuSnapshot;
 use super::monitor_snapshot::MonitorSnapshot;
 use super::settings_pending::SettingsPendingState;
 use super::worker_state::WorkerState;
-use crate::config::{AppConfig, ConfigLoadFallback, RegexSettings, RegisteredClipsSaveOutcome};
+use crate::config::{
+    AppConfig, ConfigLoadFallback, ConfigReloadError, RegexSettings, RegisteredClipsSaveOutcome,
+};
 use crate::security::SecretString;
 
 // ======================================================================
@@ -54,12 +56,13 @@ impl AppState {
     ) -> anyhow::Result<(Self, Option<ConfigLoadFallback>, Vec<String>, bool)> {
         let load_outcome = AppConfig::load();
         let config = load_outcome.config;
+        let config_sync = config_sync_for_load(load_outcome.fallback.as_ref());
         let state = Self {
             worker: WorkerState::new(),
             config: RwLock::new(config),
             monitor_generation: AtomicU64::new(0),
             clipboard_session: ClipboardSessionState::new()?,
-            config_sync: ConfigSyncState::new(),
+            config_sync,
             settings_pending: SettingsPendingState::new(),
             proxy,
         };
@@ -111,6 +114,12 @@ impl AppState {
         }
         // 複製から書き込み完了までを直列化し、古い複製が新しい内容を上書きするのを防ぐ
         let _save_guard = self.config_sync.lock_save();
+        // 起動時に読み取れなかったファイルは、再読み込みできるまで既定値で上書きしない
+        if self.config_sync.would_overwrite_unloaded() {
+            crate::log_warn!("設定ファイルを読み込めていないため、保存を見送って再読み込みする");
+            dispatch::send_app_event(&self.proxy, ConfigEvent::Reload.into());
+            return;
+        }
         // ウォッチャーの再読み込み前に保存が走っても、外部編集をメモリ上の値で上書きしない
         // 保存は見送り、ディスクの内容を再読み込みさせる
         if self.config_sync.has_external_change() {
@@ -167,6 +176,23 @@ impl AppState {
         let result = f(&mut rollback.guard);
         rollback.snapshot = None;
         result
+    }
+}
+
+/// 起動時の読み込み結果に応じた同期状態を生成する
+///
+/// 読み取れなかったファイルは、直後に読めるようになっても同期済みとして扱わない
+fn config_sync_for_load(fallback: Option<&ConfigLoadFallback>) -> ConfigSyncState {
+    if matches!(
+        fallback,
+        Some(ConfigLoadFallback {
+            error: ConfigReloadError::Read(_),
+            ..
+        })
+    ) {
+        ConfigSyncState::new_load_pending()
+    } else {
+        ConfigSyncState::new()
     }
 }
 
@@ -402,5 +428,77 @@ fn test_app_state_inner(persist_config: bool) -> AppState {
         },
         settings_pending: SettingsPendingState::new(),
         proxy: event_loop.create_proxy(),
+    }
+}
+
+// ======================================================================
+// テスト
+// ======================================================================
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::test_helpers::with_temp_config_dir;
+
+    /// 起動時に読み取れなかった場合だけ、未反映の同期状態にすること
+    #[test]
+    fn config_sync_is_load_pending_only_after_read_failure() {
+        with_temp_config_dir(|| {
+            AppConfig::default().save().expect("config save");
+            let fallback = |error| ConfigLoadFallback {
+                error,
+                backup_created: false,
+            };
+
+            // 読み取り失敗: 指紋を同期済みにせず、再読み込みの対象とする
+            let sync =
+                config_sync_for_load(Some(&fallback(ConfigReloadError::Read("lock".into()))));
+            assert!(sync.is_load_pending());
+            assert!(sync.has_external_change());
+
+            // 正常な読み込みと解析失敗: 同期済みとする
+            let parse = fallback(ConfigReloadError::Parse("bad".into()));
+            for loaded in [None, Some(&parse)] {
+                let sync = config_sync_for_load(loaded);
+                assert!(!sync.is_load_pending());
+                assert!(!sync.has_external_change());
+            }
+        });
+    }
+
+    /// 読み込めていない設定ファイルは、占有が解けた直後でも上書きしないこと
+    #[cfg(windows)]
+    #[test]
+    fn save_config_keeps_unloaded_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::thread;
+        use std::time::Duration;
+
+        with_temp_config_dir(|| {
+            let path = crate::config::get_config_dir()
+                .expect("dir")
+                .join("config.toml");
+            let original = "version = 1\ninterval_ms = 2500\n";
+            fs::write(&path, original).expect("write");
+            let state = test_app_state_with_persistence();
+            state.config_sync().mark_load_pending();
+
+            // 保存の読み取り再試行中に占有が解ける状況を再現する
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .expect("占有");
+            let releaser = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(150));
+                drop(held);
+            });
+
+            state.save_config();
+            releaser.join().expect("スレッドの終了");
+
+            assert_eq!(fs::read_to_string(&path).expect("read"), original);
+        });
     }
 }

@@ -1,7 +1,10 @@
 //! 設定ファイルの読み込み・再読み込み
 
 use std::fs;
+use std::io;
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 use super::super::paths::get_config_file_path;
 use super::super::permissions::restrict_private_file_permissions;
@@ -10,12 +13,25 @@ use super::super::types::AppConfig;
 use super::super::unknown_keys::{collect_unknown_config_keys, warn_unknown_config_keys};
 use super::outcome::{ConfigDiskReload, ConfigLoadFallback, ConfigLoadOutcome, ConfigReloadError};
 
+// ======================================================================
+// 定数
+// ======================================================================
+/// 起動時の読み込みの最大試行回数
+///
+/// 自動起動直後はウイルス対策ソフトのスキャンなどで占有が長引くため、再読み込みや保存より長く待つ
+const STARTUP_READ_ATTEMPTS: u32 = 20;
+/// 常駐中の読み込み (再読み込み・保存前の読み込み) の最大試行回数
+pub(super) const RESIDENT_READ_ATTEMPTS: u32 = 4;
+/// 読み取り再試行までの待ち時間
+const READ_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
 impl AppConfig {
     /// 設定ファイルを読み込む
     ///
     /// 存在しない場合はデフォルト設定を生成し、説明コメント付きの `config.toml` を保存する
     /// 読み込みや解析に失敗した場合はデフォルト設定を返し、[`ConfigLoadOutcome::fallback`] に理由を格納する
-    /// 解析に失敗した場合は元ファイルを `config.toml.bak` へ退避する
+    /// 読み取りに失敗した場合は、約 2 秒まで再試行する
+    /// 解析に失敗した場合 (UTF-8 として不正な場合を含む) は元ファイルを `config.toml.bak` へ退避する
     /// 認識できないキーは [`ConfigLoadOutcome::unknown_keys`] に格納し、読み込み自体は継続する
     /// 移行手順が無い `version` はデフォルトへ置換せず、既存項目を維持する
     ///
@@ -52,22 +68,17 @@ impl AppConfig {
             };
         }
 
-        let content = match fs::read_to_string(&config_path) {
+        let content = match read_config_with_retry(&config_path, STARTUP_READ_ATTEMPTS) {
             Ok(c) => c,
+            // UTF-8 として不正な内容は待っても読めないため、解析失敗と同じく扱う
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                return Self::parse_failure_outcome(&config_path, e.to_string());
+            }
             Err(e) => {
-                let fallback = ConfigLoadFallback {
+                return Self::fallback_outcome(ConfigLoadFallback {
                     error: ConfigReloadError::Read(e.to_string()),
                     backup_created: false,
-                };
-                tracing::error!("{}", fallback.user_message());
-                let (config, registered_clips_key_unavailable) = Self::default_with_stored_clips();
-                return ConfigLoadOutcome {
-                    config,
-                    fallback: Some(fallback),
-                    unknown_keys: Vec::new(),
-                    unsupported_version_kept: false,
-                    registered_clips_key_unavailable,
-                };
+                });
             }
         };
 
@@ -90,22 +101,7 @@ impl AppConfig {
                     registered_clips_key_unavailable: finished.registered_clips_key_unavailable,
                 }
             }
-            Err(e) => {
-                let backup_created = backup_corrupted_config(&config_path);
-                let fallback = ConfigLoadFallback {
-                    error: ConfigReloadError::Parse(e.to_string()),
-                    backup_created,
-                };
-                tracing::error!("{}", fallback.user_message());
-                let (config, registered_clips_key_unavailable) = Self::default_with_stored_clips();
-                ConfigLoadOutcome {
-                    config,
-                    fallback: Some(fallback),
-                    unknown_keys: Vec::new(),
-                    unsupported_version_kept: false,
-                    registered_clips_key_unavailable,
-                }
-            }
+            Err(e) => Self::parse_failure_outcome(&config_path, e.to_string()),
         }
     }
 
@@ -127,7 +123,13 @@ impl AppConfig {
         }
 
         let content =
-            fs::read_to_string(&config_path).map_err(|e| ConfigReloadError::Read(e.to_string()))?;
+            read_config_with_retry(&config_path, RESIDENT_READ_ATTEMPTS).map_err(|e| {
+                if e.kind() == io::ErrorKind::InvalidData {
+                    ConfigReloadError::Parse(e.to_string())
+                } else {
+                    ConfigReloadError::Read(e.to_string())
+                }
+            })?;
 
         let parsed =
             parse_config_toml(&content).map_err(|e| ConfigReloadError::Parse(e.to_string()))?;
@@ -149,6 +151,28 @@ impl AppConfig {
             unsupported_version_kept: finished.unsupported_version_kept,
             unknown_keys: parsed.unknown_keys,
         })
+    }
+
+    /// 解析できない設定ファイルを退避し、デフォルトへフォールバックした結果を返す
+    fn parse_failure_outcome(config_path: &Path, detail: String) -> ConfigLoadOutcome {
+        let backup_created = backup_corrupted_config(config_path);
+        Self::fallback_outcome(ConfigLoadFallback {
+            error: ConfigReloadError::Parse(detail),
+            backup_created,
+        })
+    }
+
+    /// デフォルトへフォールバックした読み込み結果を返す
+    fn fallback_outcome(fallback: ConfigLoadFallback) -> ConfigLoadOutcome {
+        tracing::error!("{}", fallback.user_message());
+        let (config, registered_clips_key_unavailable) = Self::default_with_stored_clips();
+        ConfigLoadOutcome {
+            config,
+            fallback: Some(fallback),
+            unknown_keys: Vec::new(),
+            unsupported_version_kept: false,
+            registered_clips_key_unavailable,
+        }
     }
 
     /// 初回起動用のデフォルト設定を生成し、説明コメント付きで保存する
@@ -183,6 +207,34 @@ impl AppConfig {
     fn default_with_stored_clips() -> (Self, bool) {
         let finished = finish_loading(Self::default());
         (finished.config, finished.registered_clips_key_unavailable)
+    }
+}
+
+// ======================================================================
+// 読み取り
+// ======================================================================
+/// 一時的なロック (エディタやウイルス対策ソフトなど) に備え、再試行しながら本文を読む
+///
+/// `NotFound` と `InvalidData` (UTF-8 として不正) は待っても変わらないため、再試行せずに返す
+pub(super) fn read_config_with_retry(path: &Path, attempts: u32) -> io::Result<String> {
+    let mut attempt = 1;
+    loop {
+        match fs::read_to_string(path) {
+            Err(e)
+                if attempt < attempts
+                    && !matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                    ) =>
+            {
+                tracing::warn!(
+                    "設定ファイルの読み込みに失敗したため再試行する ({attempt}/{attempts}): {e:?}"
+                );
+                thread::sleep(READ_RETRY_INTERVAL);
+                attempt += 1;
+            }
+            result => return result,
+        }
     }
 }
 
@@ -319,6 +371,35 @@ mod tests {
         });
     }
 
+    /// 起動時の読み込みは、一時的な占有が解けるまで再試行すること
+    #[cfg(windows)]
+    #[test]
+    fn load_retries_while_config_is_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        crate::test_helpers::with_temp_config_dir(|| {
+            let path = get_config_file_path().expect("path");
+            fs::write(&path, "version = 1\nmode = \"Trim\"\ninterval_ms = 2500\n").expect("write");
+
+            // 共有を許可せずに開き、他プロセスの占有を再現する
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .expect("占有");
+            let releaser = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(500));
+                drop(held);
+            });
+
+            let outcome = AppConfig::load();
+            releaser.join().expect("スレッドの終了");
+
+            assert_eq!(outcome.fallback, None);
+            assert_eq!(outcome.config.interval_ms, 2500);
+        });
+    }
+
     /// 解析失敗の通知文言に「シリアライズ」を含めないこと
     #[test]
     fn parse_failure_message_does_not_mention_serialize() {
@@ -386,15 +467,19 @@ mod tests {
             assert!(dat.exists());
         });
 
-        // UTF-8 でない config.toml (読み取り失敗)
+        // UTF-8 でない config.toml: 元の内容を退避する
         crate::test_helpers::with_temp_config_dir(|| {
             let (dat, path) = prepare();
             fs::write(&path, [0xff, 0xfe, 0xfd]).expect("write");
             let outcome = AppConfig::load();
             assert!(matches!(
                 outcome.fallback.map(|f| f.error),
-                Some(ConfigReloadError::Read(_))
+                Some(ConfigReloadError::Parse(_))
             ));
+            assert_eq!(
+                fs::read(path.with_file_name("config.toml.bak")).expect("backup"),
+                [0xff, 0xfe, 0xfd]
+            );
             assert_eq!(outcome.config.clips.len(), 1);
             outcome.config.save().expect("save");
             assert!(dat.exists());

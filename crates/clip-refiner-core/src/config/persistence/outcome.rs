@@ -115,6 +115,9 @@ impl ConfigLoadFallback {
             (ConfigReloadError::Parse(_), false) => {
                 "。デフォルト設定で起動します。元ファイルのバックアップに失敗しました"
             }
+            (ConfigReloadError::Read(_), _) => {
+                "。デフォルト設定で起動します。config.toml は上書きしません"
+            }
             _ => "。デフォルト設定で起動します",
         };
         format!("{core}{suffix}")

@@ -125,7 +125,14 @@ fn run_command_loop<C: TextClipboard + ImageClipboard + HtmlClipboard>(
     loop {
         sync_monitor_generation(&mut monitor, clipboard, state);
 
-        if last_config_poll.elapsed() >= config_poll_interval {
+        // 占有の解除はファイル変更通知が来ないため、未反映の間は短い間隔で確認する
+        let poll_interval = if state.config_sync().is_load_pending() {
+            CONFIG_POLL_INTERVAL
+        } else {
+            config_poll_interval
+        };
+
+        if last_config_poll.elapsed() >= poll_interval {
             last_config_poll = Instant::now();
             try_reload_if_config_changed(state);
         }
@@ -136,9 +143,9 @@ fn run_command_loop<C: TextClipboard + ImageClipboard + HtmlClipboard>(
             .is_some_and(ClipboardFormatListener::is_running);
 
         let timeout = if watch_os_clipboard {
-            monitor.recv_timeout(state, listener_active, config_poll_interval)
+            monitor.recv_timeout(state, listener_active, poll_interval)
         } else {
-            config_poll_interval
+            poll_interval
         };
         let should_exit = match rx.recv_timeout(timeout) {
             Ok(ClipboardCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => true,
