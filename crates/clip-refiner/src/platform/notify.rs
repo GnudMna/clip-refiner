@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::consts;
 
@@ -30,6 +31,16 @@ const REGISTRY_ICON_BYTES: &[u8] = include_bytes!("../../../../assets/icon.ico")
 
 static INIT: Once = Once::new();
 
+/// 通知を表示しない (E2E 用)
+static SUPPRESSED: AtomicBool = AtomicBool::new(false);
+
+/// 以降の通知を表示せず、タイトルだけをログへ記録する
+///
+/// PC を使いながら E2E を実行するとき、テストの操作による通知を出さないために使う
+pub fn suppress_notifications() {
+    SUPPRESSED.store(true, Ordering::Relaxed);
+}
+
 /// Windows トースト通知向けに `AppUserModelID` を初期化する
 ///
 /// プロセスに AUMID を設定し、通知センター表示名とアイコンをレジストリへ登録する
@@ -48,6 +59,10 @@ pub fn init_notifications() {
 /// * `summary` - 通知のタイトル(「ClipRefiner - タイトル」の形式で表示される)
 /// * `body` - 通知の本文
 pub fn show_notification(summary: &str, body: &str) {
+    if SUPPRESSED.load(Ordering::Relaxed) {
+        crate::log_debug!("通知を抑止: {summary}");
+        return;
+    }
     ensure_initialized();
 
     if let Err(e) = show_toast(consts::APP_ID, &format_notification_summary(summary), body) {

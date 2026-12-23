@@ -8,7 +8,7 @@ use super::super::clipboard_monitor::{
 use super::super::state::AppState;
 use super::clipboard_seq;
 use crate::config::MonitorMode;
-use crate::refiner::{HtmlClipboard, ImageClipboard, OwnedClipboard, RefineContext, TextClipboard};
+use crate::refiner::{HtmlClipboard, ImageClipboard, RefineContext, TextClipboard};
 
 // ======================================================================
 // 定数
@@ -77,7 +77,7 @@ impl MonitorLoopState {
     /// # Arguments
     /// * `clipboard` - クリップボード操作用のインスタンス
     /// * `state` - アプリケーションの共有状態
-    pub fn reset(&mut self, clipboard: &mut OwnedClipboard, state: &Arc<AppState>) {
+    pub fn reset<C: TextClipboard>(&mut self, clipboard: &mut C, state: &Arc<AppState>) {
         let new_token = clipboard_seq::token().unwrap_or(0);
         self.reset_with_token(clipboard, state, new_token);
     }
@@ -451,9 +451,9 @@ pub(super) fn should_run_monitor_tick(state: &Arc<AppState>, monitor: &MonitorLo
 /// * `monitor` - 監視ループ状態
 /// * `clipboard` - クリップボード操作用のインスタンス
 /// * `state` - アプリケーションの共有状態
-pub(super) fn sync_monitor_generation(
+pub(super) fn sync_monitor_generation<C: TextClipboard>(
     monitor: &mut MonitorLoopState,
-    clipboard: &mut OwnedClipboard,
+    clipboard: &mut C,
     state: &Arc<AppState>,
 ) {
     let generation = state.monitor_generation.load(Ordering::SeqCst);

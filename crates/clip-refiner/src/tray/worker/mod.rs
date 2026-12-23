@@ -10,6 +10,7 @@ mod command;
 mod config_watcher;
 mod handle;
 mod handlers;
+mod isolated_clipboard;
 mod monitor_loop;
 
 use std::sync::Arc;
@@ -17,11 +18,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use super::dispatch;
 use super::state::{AppState, ConfigEvent, WorkerEvent};
-use crate::refiner::OwnedClipboard;
+use super::{dispatch, e2e};
+use crate::refiner::{HtmlClipboard, ImageClipboard, OwnedClipboard, TextClipboard};
 use clipboard_listener::{ClipboardFormatListener, clear_clipboard_changed_pending};
 use config_watcher::{ConfigFileWatcher, clear_config_changed_pending};
+use isolated_clipboard::IsolatedClipboard;
 use monitor_loop::{MonitorLoopState, should_run_monitor_tick, sync_monitor_generation};
 
 pub use command::ClipboardCommand;
@@ -36,24 +38,51 @@ const CONFIG_WATCHER_FALLBACK_POLL_INTERVAL: Duration = Duration::from_secs(30);
 // ======================================================================
 // ワーカースレッド
 // ======================================================================
-/// クリップボードワーカーのメインループを実行する
+/// クリップボードを初期化し、ワーカーのメインループを実行する
 ///
 /// 初期化失敗・`Shutdown` コマンド・受信チャネル切断で終了する
+/// E2E モードでは OS のクリップボードを読み書きも監視もしない
 fn run_worker_loop(
     state: &Arc<AppState>,
     rx: &mpsc::Receiver<ClipboardCommand>,
     listener_tx: Sender<ClipboardCommand>,
 ) {
-    let mut clipboard = match OwnedClipboard::new() {
-        Ok(cb) => cb,
+    if e2e::is_active() {
+        run_command_loop(
+            state,
+            rx,
+            listener_tx,
+            &mut IsolatedClipboard::default(),
+            false,
+        );
+        return;
+    }
+
+    match OwnedClipboard::new() {
+        Ok(mut clipboard) => run_command_loop(state, rx, listener_tx, &mut clipboard, true),
         Err(e) => {
             crate::log_error!("クリップボード初期化エラー: {:?}", e);
             state.worker().set_recovery_pending(true);
             dispatch::send_app_event(&state.proxy, WorkerEvent::Stopped.into());
-            return;
         }
-    };
+    }
+}
 
+/// 渡されたクリップボードで、コマンド処理と監視を繰り返す
+///
+/// # Arguments
+/// * `state` - アプリケーションの共有状態
+/// * `rx` - コマンドの受信側
+/// * `listener_tx` - 変更通知を送り返すためのコマンドの送信側
+/// * `clipboard` - 本文 I/O に使うクリップボード
+/// * `watch_os_clipboard` - OS のクリップボード変更を監視して加工する場合は `true`
+fn run_command_loop<C: TextClipboard + ImageClipboard + HtmlClipboard>(
+    state: &Arc<AppState>,
+    rx: &mpsc::Receiver<ClipboardCommand>,
+    listener_tx: Sender<ClipboardCommand>,
+    clipboard: &mut C,
+    watch_os_clipboard: bool,
+) {
     let notify_recovery = state.worker().take_recovery_pending();
     state.worker().set_alive(true);
     if notify_recovery {
@@ -62,20 +91,10 @@ fn run_worker_loop(
 
     let pending_clipboard_change = Arc::new(AtomicBool::new(false));
     let config_watch_tx = listener_tx.clone();
-    let listener = match ClipboardFormatListener::start(
-        listener_tx,
-        Arc::clone(&pending_clipboard_change),
-    ) {
-        Ok(listener) => {
-            crate::log_info!("クリップボード変更リスナを開始しました");
-            Some(listener)
-        }
-        Err(err) => {
-            crate::log_warn!(
-                "クリップボード変更リスナを開始できないため、シーケンストークンの周期監視にフォールバックします: {err}"
-            );
-            None
-        }
+    let listener = if watch_os_clipboard {
+        start_clipboard_listener(listener_tx, &pending_clipboard_change)
+    } else {
+        None
     };
 
     let pending_config_change = Arc::new(AtomicBool::new(false));
@@ -104,7 +123,7 @@ fn run_worker_loop(
     let mut last_config_poll = Instant::now();
 
     loop {
-        sync_monitor_generation(&mut monitor, &mut clipboard, state);
+        sync_monitor_generation(&mut monitor, clipboard, state);
 
         if last_config_poll.elapsed() >= config_poll_interval {
             last_config_poll = Instant::now();
@@ -116,7 +135,11 @@ fn run_worker_loop(
             .as_ref()
             .is_some_and(ClipboardFormatListener::is_running);
 
-        let timeout = monitor.recv_timeout(state, listener_active, config_poll_interval);
+        let timeout = if watch_os_clipboard {
+            monitor.recv_timeout(state, listener_active, config_poll_interval)
+        } else {
+            config_poll_interval
+        };
         let should_exit = match rx.recv_timeout(timeout) {
             Ok(ClipboardCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => true,
             Ok(ClipboardCommand::ClipboardChanged) => {
@@ -131,7 +154,7 @@ fn run_worker_loop(
             // 次のループで世代の同期と待ち時間の計算をやり直す
             Ok(ClipboardCommand::Wake) | Err(RecvTimeoutError::Timeout) => false,
             Ok(cmd) => {
-                handle_command(&mut clipboard, state, &mut monitor.refine_ctx, cmd);
+                handle_command(clipboard, state, &mut monitor.refine_ctx, cmd);
                 false
             }
         };
@@ -139,8 +162,8 @@ fn run_worker_loop(
             break;
         }
 
-        if should_run_monitor_tick(state, &monitor) {
-            monitor.tick(&mut clipboard, state);
+        if watch_os_clipboard && should_run_monitor_tick(state, &monitor) {
+            monitor.tick(clipboard, state);
         }
     }
 
@@ -151,6 +174,32 @@ fn run_worker_loop(
         listener.stop();
     }
     state.worker().set_alive(false);
+}
+
+/// OS のクリップボード変更リスナを開始する
+///
+/// # Arguments
+/// * `tx` - 変更通知を送るコマンドの送信側
+/// * `pending` - 未処理の変更通知があるかを示すフラグ
+///
+/// # Returns
+/// * `Option<ClipboardFormatListener>` - 開始できなければ `None` (シーケンストークンの周期監視で代替する)
+fn start_clipboard_listener(
+    tx: Sender<ClipboardCommand>,
+    pending: &Arc<AtomicBool>,
+) -> Option<ClipboardFormatListener> {
+    match ClipboardFormatListener::start(tx, Arc::clone(pending)) {
+        Ok(listener) => {
+            crate::log_info!("クリップボード変更リスナを開始しました");
+            Some(listener)
+        }
+        Err(err) => {
+            crate::log_warn!(
+                "クリップボード変更リスナを開始できないため、シーケンストークンの周期監視にフォールバックします: {err}"
+            );
+            None
+        }
+    }
 }
 
 /// 内容指紋が最終同期と異なれば設定再読み込みを要求する

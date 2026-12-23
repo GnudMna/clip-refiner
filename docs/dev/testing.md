@@ -179,6 +179,7 @@ core クレートの公開加工 API は `crates/clip-refiner-core/tests/` で�
 | トレイアイコンの実クリックでメニューが開くこと | OS シェルのトレイ UI。メニュー ID → イベント経路はユニットで検証 |
 | 既定エディタの実ウィンドウ表示 | `open_config_file` は起動引数をキャプチャテスト済み。実エディタ UI は環境依存 |
 | グローバルホットキーの実キー押下 | 通常のテストはインメモリの登録先 (`FakeRegistrar`) を使い OS に登録しない。実際の OS 登録は `#[ignore]` 付きの `real_os_registration_matches_fake` が検証し、`release.ps1` が `--ignored` で実行する。合成イベントは `hotkey/tests`。他アプリとの競合は実機のみ |
+| ウィンドウの前面表示・フォーカスの取得・表示位置 | E2E は[画面外にアクティブ化せず表示する](#実行中の-pc-への影響)。位置の計算はユニット済み |
 | トースト通知の見た目 | 文言組み立てはユニット済み。OS トースト描画は環境依存 |
 | 連続記録のフォアグラウンド貼り付け (`SendInput`) | 注入ロジックはユニット済み。アクティブウィンドウへの実貼り付けは実機のみ |
 | アプリ更新の `msiexec` の実行・更新の画面・アプリの終了と再起動 | 確認〜検証〜展開は `clip-refiner-updater/tests/update.rs`、成否の判定とボタンの受け付けは `app/flow.rs`・`app/dialog.rs` のユニットテストで固定。実際のインストールと `TaskDialog` の描画は実機のみ |
@@ -234,7 +235,7 @@ assert_eq!(harness.clipboard_text(), "  hello  ");
 
 ## WebView E2E (Playwright)
 
-対話 GUI セッションと WebView2 Runtime が必要 (ヘッドレス非対応)。`check.ps1` でデフォルト実行する。pre-push には含めない (push のたびに WebView のウィンドウが開き数分かかるため)。`/check` の実行時とリリース前 (`release.ps1` が `check.ps1` を呼ぶ) には必ず通す。
+対話 GUI セッションと WebView2 Runtime が必要 (ヘッドレス非対応)。`check.ps1` でデフォルト実行する。pre-push には含めない (push のたびに実行すると時間がかかるため)。`/check` の実行時とリリース前 (`release.ps1` が `check.ps1` を呼ぶ) には必ず通す。
 
 ```powershell
 cargo build --all-targets --features test-helpers
@@ -252,6 +253,22 @@ pnpm run test:e2e
 ハーネスは `ClipRefiner.exe --e2e-window settings|quick|clip` を一時設定ディレクトリ (`CLIP_REFINER_CONFIG_DIR`) で起動し、stdout の `E2E_READY` のあと Playwright が CDP 接続する。実行ファイルパスは `CLIP_REFINER_E2E_EXE` で上書きできる (未設定時は Cargo の target ディレクトリの `debug/ClipRefiner.exe`)。失敗したテストは `fixtures.ts` が手動で記録した Playwright トレースを `test-results/**/trace.zip` に残す (`npx playwright show-trace`)。
 
 ハーネスは終了時に、一時設定ディレクトリと `%TEMP%` の `ClipRefiner-WebView2-e2e-<ポート>` (全 `WebView` で共有する WebView2 のデータ) を削除する。強制終了で残った分は、次の実行の開始時 (`e2e/support/global_setup.ts`) に、作成から 10 分以上たったものだけ削除する。
+
+### 実行中の PC への影響
+
+実行中も PC を操作できるよう、`--e2e-window` で起動したアプリは OS の状態に触れない (`tray/e2e.rs`)。
+
+| 対象 | E2E での動作 |
+| :--- | :--- |
+| ウィンドウ | 画面外にアクティブ化せず表示する。最前面にもせず、タスクバーにも出さない。キー・マウス操作は CDP で `WebView` に直接送り、フォーカスは Playwright がエミュレートする |
+| クリップボード | プロセス内のクリップボード (`tray/worker/isolated_clipboard.rs`) を使い、OS のクリップボードは読み書きも監視もしない |
+| グローバルホットキー | インメモリの登録先 (`FakeRegistrar`) を使い、OS に登録しない |
+| トースト通知 | 表示しない |
+| 自動起動の登録 | 起動時に古い登録を削除しない。設定ウィンドウでの切り替えは実際のレジストリに書き込むため、テストでは操作しない |
+
+トレイアイコンだけは、テストごとに一時的に現れる。
+
+テストごとに設定ディレクトリ・CDP ポート・WebView2 のデータも分けているため、`playwright.config.ts` の `workers` の数だけ並列に実行する。並列数は `pnpm run test:e2e --workers=1` のように変えられる。
 
 ## プロパティテスト (`proptest`)
 

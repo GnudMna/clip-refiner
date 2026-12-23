@@ -244,14 +244,16 @@ async function stopHarness(harness: RunningHarness): Promise<void> {
     } catch {
         // 既に切断済みでもよい
     }
-    if (!harness.child.killed) {
-        harness.child.kill();
+    // セレクターを閉じるテストではアプリが先に終了しており、`exit` を待つと時間切れまで止まる
+    const { child } = harness;
+    if (child.exitCode === null && child.signalCode === null) {
         await new Promise<void>((resolve) => {
             const timer = setTimeout(resolve, 5_000);
-            harness.child.once('exit', () => {
+            child.once('exit', () => {
                 clearTimeout(timer);
                 resolve();
             });
+            child.kill();
         });
     }
     fs.rmSync(harness.configDir, { recursive: true, force: true });

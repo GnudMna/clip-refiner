@@ -14,4 +14,4 @@ pub(crate) mod webview2;
 
 mod notify;
 
-pub use notify::{init_notifications, show_notification};
+pub use notify::{init_notifications, show_notification, suppress_notifications};

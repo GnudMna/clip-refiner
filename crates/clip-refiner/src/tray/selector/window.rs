@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -22,8 +23,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{ProcessFailedEventHandler, TrySuspendCompletedHandler};
 use windows::core::Interface;
 use wry::{
-    NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
-    WebViewExtWindows,
+    NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder,
+    WebViewBuilderExtWindows, WebViewExtWindows,
 };
 
 use super::show_timing::{SHOWN_IPC_MESSAGE, ShowTiming};
@@ -31,10 +32,10 @@ use super::webview_policy::{
     apply_webview_csp, inline_script_block, is_allowed_webview_navigation,
     preview_denied_webview_url,
 };
-use super::webview_script;
+use super::webview_script::{PageLoadQueue, evaluate_script_when_loaded};
 use crate::consts;
-use crate::tray::dispatch;
 use crate::tray::state::{AppEvent, WebViewEvent};
+use crate::tray::{dispatch, e2e};
 
 // ======================================================================
 // ウィンドウ配置
@@ -155,10 +156,7 @@ static FALLBACK_DIR_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// 共有データディレクトリ名を返す (E2E 時は CDP ポートを付与する)
 fn webview_data_dir_name() -> String {
-    crate::tray::e2e::webview_data_dir_suffix(&format!(
-        "{}-{WEBVIEW_DATA_DIR_LABEL}",
-        consts::APP_NAME
-    ))
+    e2e::webview_data_dir_suffix(&format!("{}-{WEBVIEW_DATA_DIR_LABEL}", consts::APP_NAME))
 }
 
 /// 構築を試すデータディレクトリを試行順に返す
@@ -354,7 +352,9 @@ impl WebViewWindowOptions {
 /// `wry` ベースの `WebView` ウィンドウ
 pub(crate) struct WebSelectorWindow {
     /// `WebView` インスタンス
-    webview: WebView,
+    webview: Rc<WebView>,
+    /// ページの読み込み完了まで保留しているスクリプト
+    page_load: Rc<PageLoadQueue>,
     /// 描画先ウィンドウ
     window: Arc<Window>,
     /// `WebView` コンテキスト
@@ -415,12 +415,13 @@ impl WebSelectorWindow {
             FALLBACK_DIR_ACTIVE.load(Ordering::Relaxed),
         );
 
+        let page_load = Rc::new(PageLoadQueue::default());
         let mut last_error = None;
         for (attempt, data_dir) in candidates.into_iter().enumerate() {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_millis(120));
             }
-            match Self::build_once(&window, data_dir, html, &ipc_handler, options) {
+            match Self::build_once(&window, data_dir, html, &ipc_handler, &page_load, options) {
                 Ok((webview, context)) => {
                     if data_dir == fallback_dir {
                         FALLBACK_DIR_ACTIVE.store(true, Ordering::Relaxed);
@@ -431,7 +432,8 @@ impl WebSelectorWindow {
                         crate::log_warn!("WebView のプロセス異常終了の監視を登録できません: {err}");
                     }
                     return Ok(Self {
-                        webview,
+                        webview: Rc::new(webview),
+                        page_load,
                         window,
                         _context: context,
                         show_timing,
@@ -461,6 +463,7 @@ impl WebSelectorWindow {
         data_dir: &Path,
         html: &str,
         ipc_handler: &Arc<dyn Fn(wry::http::Request<String>) + Send + Sync + 'static>,
+        page_load: &Rc<PageLoadQueue>,
         options: WebViewWindowOptions,
     ) -> anyhow::Result<(WebView, WebContext)> {
         if let Some(parent) = data_dir.parent() {
@@ -481,10 +484,17 @@ impl WebSelectorWindow {
         let mut context = WebContext::new(Some(PathBuf::from(data_dir)));
         let handler = Arc::clone(ipc_handler);
         let html_for_nav = html.to_string();
+        let page_load = Rc::clone(page_load);
         let mut builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_html(html)
+            .with_focused(!e2e::is_active())
             .with_default_context_menus(false)
             .with_ipc_handler(move |req| handler(req))
+            .with_on_page_load_handler(move |event, _url| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    page_load.mark_loaded();
+                }
+            })
             .with_navigation_handler(move |url| {
                 let allowed = is_allowed_webview_navigation(&url, &html_for_nav);
                 if !allowed {
@@ -516,7 +526,7 @@ impl WebSelectorWindow {
         } else {
             builder.with_background_color(OPAQUE_BACKGROUND_COLOR)
         };
-        if let Some(args) = crate::tray::e2e::additional_browser_args() {
+        if let Some(args) = e2e::additional_browser_args() {
             builder = builder.with_additional_browser_args(args);
         }
         let webview = builder
@@ -529,7 +539,8 @@ impl WebSelectorWindow {
     /// ウィンドウを表示し、JavaScript を実行する
     ///
     /// 表示の前に一時停止を解き、メモリ使用レベルを通常へ戻す。初回は構築の開始時刻、
-    /// 以降は呼び出し時刻を起点に、ページの描画完了までの時間を計測する
+    /// 以降は呼び出し時刻を起点に、ページの描画完了までの時間を計測する。
+    /// E2E モードでは画面外へ表示する
     ///
     /// # Arguments
     /// * `script` - 表示直後に実行する JavaScript
@@ -543,9 +554,16 @@ impl WebSelectorWindow {
         self.show_timing.start(started, cold);
         resume_webview(&self.webview);
         apply_memory_usage_level(&self.webview, true);
-        self.window.set_visible(true);
-        self.window.set_focus();
+        self.set_window_visible(true);
+        self.focus();
         self.evaluate_script(script);
+    }
+
+    /// ウィンドウを前面へ出してフォーカスを移す (E2E モードでは何もしない)
+    pub fn focus(&self) {
+        if !e2e::is_active() {
+            self.window.set_focus();
+        }
     }
 
     /// ウィンドウを非表示にする (`WebView` は保持する)
@@ -555,17 +573,26 @@ impl WebSelectorWindow {
     /// # Arguments
     /// * `self` - 自身
     pub fn hide(&self) {
-        self.window.set_visible(false);
+        self.set_window_visible(false);
         apply_memory_usage_level(&self.webview, false);
         suspend_hidden_webview(&self.webview);
     }
 
-    /// JavaScript を実行する
+    /// ウィンドウの表示と非表示を切り替える (E2E モードでは画面外でアクティブ化せずに行う)
+    fn set_window_visible(&self, visible: bool) {
+        if e2e::is_active() {
+            e2e::set_visible_offscreen(&self.window, visible);
+        } else {
+            self.window.set_visible(visible);
+        }
+    }
+
+    /// JavaScript を実行する (ページの読み込み中なら完了後に実行する)
     ///
     /// # Arguments
     /// * `script` - 実行する JavaScript
     pub fn evaluate_script(&self, script: &str) {
-        webview_script::evaluate_script(&self.webview, "WebView", script);
+        evaluate_script_when_loaded(&self.page_load, &self.webview, "WebView", script);
     }
 
     /// ウィンドウが表示中かどうか
@@ -606,15 +633,15 @@ pub(crate) fn build_hidden_selector_window(
     width: f64,
     height: f64,
 ) -> anyhow::Result<Window> {
-    Ok(WindowBuilder::new()
+    let builder = WindowBuilder::new()
         .with_title(title)
         .with_always_on_top(true)
         .with_decorations(false)
         .with_transparent(true)
         .with_visible(false)
         .with_resizable(false)
-        .with_inner_size(tao::dpi::LogicalSize::new(width, height))
-        .build(event_loop)?)
+        .with_inner_size(tao::dpi::LogicalSize::new(width, height));
+    Ok(e2e::configure_window(builder).build(event_loop)?)
 }
 
 // ======================================================================

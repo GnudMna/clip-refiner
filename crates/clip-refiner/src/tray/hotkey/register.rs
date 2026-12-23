@@ -25,7 +25,7 @@ pub struct HotkeyRegistrationFailure {
 // ======================================================================
 /// ホットキーの OS 登録・解除を担う抽象
 ///
-/// 本体は `GlobalHotKeyManager` を使う。テストは実機のキーを占有しないよう
+/// 本体は `GlobalHotKeyManager` を使う。テストと E2E は実機のキーを占有しないよう
 /// インメモリの実装へ差し替える
 pub(crate) trait HotkeyRegistrar {
     /// ホットキーを登録する
@@ -84,6 +84,7 @@ impl HotkeyHandler {
     /// ホットキーハンドラを初期化し、各種ショートカットをシステムに登録する
     ///
     /// 個別の登録に失敗したホットキーはスキップし、失敗一覧を返す
+    /// E2E モードでは常駐中の本体とキーを奪い合わないよう、OS に登録しない
     ///
     /// # Arguments
     /// * `hotkeys` - 設定ファイルから読み込んだホットキー割り当て
@@ -95,12 +96,12 @@ impl HotkeyHandler {
         hotkeys: &HotkeySettings,
         favorite_modes: &[RefineMode],
     ) -> Result<(Self, Vec<HotkeyRegistrationFailure>)> {
-        let manager = GlobalHotKeyManager::new().map_err(|e| anyhow::anyhow!(e))?;
-        Ok(Self::with_registrar(
-            Box::new(manager),
-            hotkeys,
-            favorite_modes,
-        ))
+        let manager: Box<dyn HotkeyRegistrar> = if crate::tray::e2e::is_active() {
+            Box::new(super::FakeRegistrar::new())
+        } else {
+            Box::new(GlobalHotKeyManager::new().map_err(|e| anyhow::anyhow!(e))?)
+        };
+        Ok(Self::with_registrar(manager, hotkeys, favorite_modes))
     }
 
     /// 登録先を指定してホットキーハンドラを初期化する

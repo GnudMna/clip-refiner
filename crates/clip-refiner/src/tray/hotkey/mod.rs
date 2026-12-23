@@ -1,7 +1,6 @@
 //! グローバルホットキーの解決・登録・イベント処理
 
 mod convert;
-#[cfg(any(test, feature = "test-helpers"))]
 mod fake;
 mod handler;
 mod register;
@@ -16,7 +15,6 @@ use tao::event_loop::EventLoopProxy;
 use super::dispatch;
 use super::state::{AppEvent, HotkeyEvent, LockExt};
 
-#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) use fake::FakeRegistrar;
 pub use handler::HotkeyEventContext;
 pub use register::HotkeyHandler;

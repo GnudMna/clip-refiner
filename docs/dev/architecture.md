@@ -152,7 +152,7 @@ Rust 側 (`tray/selector/`) は CSS とバンドル JS をインライン展開�
 | `app/` | `App` 構造体と起動時初期化 |
 | `runner.rs` | tao イベントループの起動と `App` への委譲 |
 | `dispatch.rs` | ワーカー・イベントループへの送信ヘルパー |
-| `e2e.rs` | `--e2e-window` ハーネス (Playwright E2E 専用) |
+| `e2e.rs` | `--e2e-window` ハーネス (Playwright E2E 専用)。[OS の状態に触れない](testing.md#実行中の-pc-への影響)よう、画面外への表示などを行う |
 
 `features/` のドメイン一覧:
 

@@ -4,8 +4,9 @@ export default defineConfig({
     testDir: './specs',
     testMatch: /.*\.spec\.ts/,
     globalSetup: './support/global_setup.ts',
-    fullyParallel: false,
-    workers: 1,
+    // アプリはテストごとに別の設定・ポート・WebView2 データで起動し、OS の状態にも触れないため並列に実行できる
+    fullyParallel: true,
+    workers: 4,
     timeout: 90_000,
     expect: {
         timeout: 15_000,
