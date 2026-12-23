@@ -784,3 +784,26 @@ test('build_register_row_inner_html', () => {
     assert.ok(html.includes('<mark>登録</mark>'));
     assert.ok(html.includes('クリップボードを'));
 });
+
+test('検索は全角と半角を区別しない', () => {
+    const query = SelectorCommon.normalizeQuery('　ＪＳＯＮ　');
+    assert.equal(query, 'json');
+
+    const mode = { id: 'x', label: 'ＪＳＯＮ整形', category: '' };
+    assert.ok(QuickSelectorLogic.modeMatches(mode, query));
+
+    const item = { id: '1', label: 'ﾃﾞｰﾀ', kind: 'text' };
+    assert.ok(ClipSelectorLogic.itemMatches(item, SelectorCommon.normalizeQuery('データ')));
+});
+
+test('highlightText は正規化で長さが変わっても元の範囲を強調する', () => {
+    const highlight = (text: string, query: string): string =>
+        SelectorCommon.highlightText(text, SelectorCommon.normalizeQuery(query));
+
+    assert.equal(highlight('ＪＳＯＮ整形', 'json'), '<mark>ＪＳＯＮ</mark>整形');
+    assert.equal(highlight('ﾃﾞｰﾀ一覧', 'データ'), '<mark>ﾃﾞｰﾀ</mark>一覧');
+    assert.equal(highlight('データ一覧', 'ﾃﾞｰﾀ'), '<mark>データ</mark>一覧');
+    assert.equal(highlight('㍿テスト', '式会'), '<mark>㍿</mark>テスト');
+    assert.equal(highlight('か\u3099き', 'がき'), '<mark>か\u3099き</mark>');
+    assert.equal(highlight('ΟΔΟΣ', 'οδοσ'), '<mark>ΟΔΟΣ</mark>');
+});

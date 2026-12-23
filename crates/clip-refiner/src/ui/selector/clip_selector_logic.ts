@@ -1,3 +1,5 @@
+import { normalizeText } from './search_text.ts';
+
 export interface ClipSelectorItem {
     id: string;
     label: string;
@@ -45,7 +47,7 @@ const ClipSelectorLogic = (function () {
             item.kind === 'image' ? '画像' : '',
             item.template ? 'テンプレート' : '',
         ];
-        return fields.some((field) => field && field.toLowerCase().includes(query));
+        return fields.some((field) => field && normalizeText(field).includes(query));
     }
 
     /**
