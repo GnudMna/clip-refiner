@@ -100,6 +100,10 @@ impl ImageClipboard for OwnedClipboard {
             }
         }
     }
+
+    fn has_excel_format(&mut self) -> bool {
+        ImageClipboard::has_excel_format(&mut self.inner)
+    }
 }
 
 impl HtmlClipboard for OwnedClipboard {

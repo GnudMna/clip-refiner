@@ -246,6 +246,30 @@ fn process_image_clipboard_returns_no_image_without_bitmap() {
     );
 }
 
+/// Excel 固有の形式がある場合は描画画像の到着をリトライして待つこと
+#[test]
+fn process_image_clipboard_waits_with_excel_format() {
+    let mut cb = InMemoryTextClipboard::with_text("A\tB\n1\t2").with_excel_format();
+
+    assert_eq!(
+        process_image_clipboard(&mut cb, RefineMode::ExcelToImage, &empty_ctx()),
+        Err(ClipboardProcessError::NoImage)
+    );
+    assert!(cb.image_reads() > 1);
+}
+
+/// Excel 固有の形式が無い場合は描画画像を待たないこと
+#[test]
+fn process_image_clipboard_does_not_wait_without_excel_format() {
+    let mut cb = InMemoryTextClipboard::with_text("hello");
+
+    assert_eq!(
+        process_image_clipboard(&mut cb, RefineMode::ExcelToImage, &empty_ctx()),
+        Err(ClipboardProcessError::NoImage)
+    );
+    assert_eq!(cb.image_reads(), 1);
+}
+
 /// 描画画像がある場合はクリップボードへ書き込むようにすること
 #[test]
 fn process_image_clipboard_writes_excel_bitmap() {

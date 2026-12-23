@@ -173,6 +173,10 @@ impl<C: TextClipboard + ImageClipboard> ImageClipboard for ObservedClipboard<'_,
         self.accept_own_write();
         Ok(())
     }
+
+    fn has_excel_format(&mut self) -> bool {
+        self.inner.has_excel_format()
+    }
 }
 
 impl<C: TextClipboard + HtmlClipboard> HtmlClipboard for ObservedClipboard<'_, C> {
@@ -291,6 +295,16 @@ mod tests {
         let mut guarded = ObservedClipboard::new(&mut inner, "a", token);
 
         assert!(guarded.has_rich_format());
+    }
+
+    /// Excel 固有の形式の有無は、包んだクリップボードの判定をそのまま返すこと
+    #[test]
+    fn has_excel_format_is_forwarded() {
+        let mut inner = InMemoryTextClipboard::with_text("a").with_excel_format();
+        let token = inner.change_token();
+        let mut guarded = ObservedClipboard::new(&mut inner, "a", token);
+
+        assert!(guarded.has_excel_format());
     }
 
     /// 変更トークンを取得できない場合は書き込みを妨げないようにすること

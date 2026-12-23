@@ -18,9 +18,6 @@ use crate::security::{format_mib, is_within_clipboard_limit, is_within_parser_li
 // 定数
 // ======================================================================
 /// Excel コピー時に描画ビットマップの到着を待つ最大試行回数
-#[cfg(test)]
-const EXCEL_IMAGE_RETRY_ATTEMPTS: u32 = 1;
-#[cfg(not(test))]
 const EXCEL_IMAGE_RETRY_ATTEMPTS: u32 = 12;
 
 /// 描画ビットマップ待機のリトライ間隔
@@ -268,7 +265,8 @@ pub(crate) fn process_image_clipboard<C: TextClipboard + ImageClipboard>(
         return Err(ClipboardProcessError::TextTooLarge);
     }
 
-    let expect_excel_bitmap = text.is_empty() || is_excel_tsv(&text);
+    // 通常のテキストは TSV と区別できないため、待つかどうかは Excel 固有の形式で判断する
+    let expect_excel_bitmap = clipboard.has_excel_format();
     let (width, height, rgba) = match wait_for_clipboard_image(clipboard, expect_excel_bitmap) {
         Ok(image) => image,
         Err(()) if text.is_empty() => return Err(ClipboardProcessError::NoText),
@@ -284,12 +282,12 @@ pub(crate) fn process_image_clipboard<C: TextClipboard + ImageClipboard>(
 /// クリップボードから画像を取得する
 ///
 /// Excel コピーは Unicode テキストより `CF_DIB` の到着が遅れることがあるため、
-/// テキストが空または TSV 形式の場合 (`excel_tsv` が `true`) は短い間隔でリトライする
+/// Excel 固有の形式がある場合 (`expect_excel_bitmap` が `true`) は短い間隔でリトライする
 fn wait_for_clipboard_image<C: ImageClipboard>(
     clipboard: &mut C,
-    excel_tsv: bool,
+    expect_excel_bitmap: bool,
 ) -> Result<(u32, u32, Vec<u8>), ()> {
-    let attempts = if excel_tsv {
+    let attempts = if expect_excel_bitmap {
         EXCEL_IMAGE_RETRY_ATTEMPTS
     } else {
         1

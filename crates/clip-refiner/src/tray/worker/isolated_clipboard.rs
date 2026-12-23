@@ -41,6 +41,10 @@ impl ImageClipboard for IsolatedClipboard {
         self.text = None;
         Ok(())
     }
+
+    fn has_excel_format(&mut self) -> bool {
+        false
+    }
 }
 
 impl HtmlClipboard for IsolatedClipboard {

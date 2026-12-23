@@ -108,6 +108,18 @@ pub trait ImageClipboard {
     ) -> Result<(), ClipboardIoError> {
         self.set_image(width, height, rgba)
     }
+
+    /// Excel 固有の形式 (BIFF・XML Spreadsheet) がクリップボードにあるか判定する
+    ///
+    /// 描画ビットマップの到着を待つかどうかの判断に使う
+    /// 別のクリップボードを包む実装は、包んだ側の判定を返す
+    ///
+    /// # Arguments
+    /// * `self` - 判定対象のクリップボード
+    ///
+    /// # Returns
+    /// * `bool` - Excel 固有の形式が載っている場合は `true`
+    fn has_excel_format(&mut self) -> bool;
 }
 
 /// HTML 形式 (`CF_HTML`) のクリップボード読み書き
@@ -167,6 +179,21 @@ const RICH_FORMAT_NAMES: [&str; 3] = [
     "Rich Text Format Without Objects",
 ];
 
+/// Excel のセルのコピーが載せるクリップボード形式の登録名
+#[cfg(feature = "clipboard")]
+const EXCEL_FORMAT_NAMES: [&str; 4] = ["Biff12", "Biff8", "Biff5", "XML Spreadsheet"];
+
+/// 指定した登録名の形式のいずれかがクリップボードにあるか判定する
+///
+/// 存在確認は `OpenClipboard` を伴わない
+#[cfg(feature = "clipboard")]
+fn any_format_available(names: &[&str]) -> bool {
+    names.iter().any(|name| {
+        clipboard_win::register_format(name)
+            .is_some_and(|format| clipboard_win::is_format_avail(format.get()))
+    })
+}
+
 #[cfg(feature = "clipboard")]
 impl TextClipboard for arboard::Clipboard {
     fn get_text(&mut self) -> Result<String, ClipboardIoError> {
@@ -221,6 +248,10 @@ impl ImageClipboard for arboard::Clipboard {
         )
         .map_err(|e| ClipboardIoError::WriteFailed(e.to_string()))
     }
+
+    fn has_excel_format(&mut self) -> bool {
+        any_format_available(&EXCEL_FORMAT_NAMES)
+    }
 }
 
 #[cfg(feature = "clipboard")]
@@ -245,11 +276,7 @@ impl HtmlClipboard for arboard::Clipboard {
     }
 
     fn has_rich_format(&mut self) -> bool {
-        // 存在確認は `OpenClipboard` を伴わない
-        RICH_FORMAT_NAMES.iter().any(|name| {
-            clipboard_win::register_format(name)
-                .is_some_and(|format| clipboard_win::is_format_avail(format.get()))
-        })
+        any_format_available(&RICH_FORMAT_NAMES)
     }
 
     fn set_excluded_html(
