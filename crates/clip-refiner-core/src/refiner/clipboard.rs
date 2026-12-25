@@ -364,6 +364,8 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
     } else {
         None
     };
+    // 断片は文字から始まることがあるため、テキストとは別の基準で HTML と判定させる
+    let _html_scope = ctx.clipboard_html_scope(html_source.as_deref());
     let text_result = clipboard.get_text();
 
     // テキストが無く画像だけがあるときは、画像を Base64 テキストへ変換する

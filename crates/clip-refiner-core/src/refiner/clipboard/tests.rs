@@ -345,6 +345,49 @@ bold",
     assert_eq!(cb.html(), None);
 }
 
+/// 文字から始まる `CF_HTML` の断片も変換するようにすること
+#[test]
+fn html_to_markdown_converts_clipboard_html_starting_with_text() {
+    let mut cb = InMemoryTextClipboard::with_text("Hello world").with_html("Hello <b>world</b>");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(&mut cb, &[RefineMode::HtmlToMarkdown], &empty_ctx()),
+        Ok(ClipboardProcessOutcome::Processed(
+            "Hello **world**".to_string()
+        ))
+    );
+}
+
+/// タグを含まない `CF_HTML` の断片は変換しないようにすること
+#[test]
+fn html_to_markdown_ignores_clipboard_html_without_tags() {
+    let code = "let a_b = 1;\n    a_b";
+    let mut cb = InMemoryTextClipboard::with_text(code).with_html(code);
+
+    assert_eq!(
+        process_clipboard_pipeline_io(&mut cb, &[RefineMode::HtmlToMarkdown], &empty_ctx()),
+        Ok(ClipboardProcessOutcome::Unchanged)
+    );
+    assert_eq!(cb.text(), code);
+}
+
+/// 変換結果が空の場合は、読み取ったままの断片を後段へ渡すようにすること
+#[test]
+fn html_to_markdown_passes_original_fragment_when_result_is_empty() {
+    let mut cb = InMemoryTextClipboard::with_text("x").with_html("  <style>p{}</style>  ");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(
+            &mut cb,
+            &[RefineMode::HtmlToMarkdown, RefineMode::Trim],
+            &empty_ctx(),
+        ),
+        Ok(ClipboardProcessOutcome::Processed(
+            "<style>p{}</style>".to_string()
+        ))
+    );
+}
+
 /// `CF_HTML` が無い場合はテキストを HTML ソースとして変換するようにすること
 #[test]
 fn html_to_markdown_falls_back_to_text() {

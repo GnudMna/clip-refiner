@@ -40,6 +40,17 @@ pub struct RefineContext {
     regex_cache: RefCell<RegexPatternCache>,
     /// 直近の加工で検出したスキップ理由 (先勝ち)
     skip_reason: Cell<Option<RefineSkipReason>>,
+    /// 加工中の `CF_HTML` 断片。テキストを読んだ場合は `None`
+    clipboard_html: RefCell<Option<String>>,
+}
+
+/// 破棄するときに `CF_HTML` 断片の記録を消すガード
+pub(crate) struct ClipboardHtmlScope<'a>(&'a RefineContext);
+
+impl Drop for ClipboardHtmlScope<'_> {
+    fn drop(&mut self) {
+        self.0.clipboard_html.replace(None);
+    }
 }
 
 impl Default for RefineContext {
@@ -48,6 +59,7 @@ impl Default for RefineContext {
             regex: RegexSettings::default(),
             regex_cache: RefCell::new(RegexPatternCache::default()),
             skip_reason: Cell::new(None),
+            clipboard_html: RefCell::new(None),
         }
     }
 }
@@ -58,6 +70,7 @@ impl Clone for RefineContext {
             regex: self.regex.clone(),
             regex_cache: RefCell::new(RegexPatternCache::default()),
             skip_reason: Cell::new(None),
+            clipboard_html: RefCell::new(None),
         }
     }
 }
@@ -97,6 +110,23 @@ impl RefineContext {
     /// 正規表現コンパイルキャッシュへの可変参照を返す
     pub(crate) fn regex_cache_mut(&self) -> std::cell::RefMut<'_, RegexPatternCache> {
         self.regex_cache.borrow_mut()
+    }
+
+    /// 戻り値が生存する間、`html` をクリップボードの HTML 形式として扱う
+    ///
+    /// # Arguments
+    /// * `html` - 読み取った `CF_HTML` 断片
+    ///
+    /// # Returns
+    /// * `ClipboardHtmlScope` - 記録を消すガード
+    pub(crate) fn clipboard_html_scope(&self, html: Option<&str>) -> ClipboardHtmlScope<'_> {
+        self.clipboard_html.replace(html.map(str::to_owned));
+        ClipboardHtmlScope(self)
+    }
+
+    /// `text` が加工中の `CF_HTML` 断片そのものであるかを返す
+    pub(crate) fn is_clipboard_html(&self, text: &str) -> bool {
+        self.clipboard_html.borrow().as_deref() == Some(text)
     }
 
     /// スキップ理由を記録する (未記録のときのみ)

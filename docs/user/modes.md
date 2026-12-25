@@ -90,7 +90,7 @@
 `markdown-to-rich-text` と `html-to-markdown` はテキストだけでなく、クリップボードの HTML 形式 (`CF_HTML`) を読み書きする。
 
 - **`markdown-to-rich-text`:** Markdown を HTML へ変換し、HTML 形式としてクリップボードへ書き込む。Word / Outlook / Teams などに貼り付けると、見出し・リスト・表が整形済みで入る。表には罫線を付ける。プレーンテキスト側には変換前の Markdown を残すため、テキストエディタに貼り付けると Markdown のままになる。HTML ソースをテキストとして得たい場合は `markdown-to-html` を使う
-- **`html-to-markdown`:** ブラウザや Word からコピーした内容に HTML 形式があれば、テキストより HTML 形式を優先して Markdown へ変換し、テキストとして書き戻す (HTML 形式は消える)。HTML 形式が無い場合はテキストを HTML ソースとして変換する。タグを含まないテキストは変換しない。見出し・段落・強調・リンク・画像・リスト・引用・コードブロック・表に対応し、`script` / `style` などの非表示要素は出力しない。要素の入れ子が 256 階層を超える HTML は変換しない
+- **`html-to-markdown`:** ブラウザや Word からコピーした内容に HTML 形式があれば、テキストより HTML 形式を優先して Markdown へ変換し、テキストとして書き戻す (HTML 形式は消える)。HTML 形式が無い場合はテキストを HTML ソースとして変換する。テキストを変換するのは、先頭 (空白とコメントを除く) が HTML の標準要素のタグか `<!DOCTYPE` の場合だけ。タグが途中にあるだけの Markdown やコードは変換しない。見出し・段落・強調・リンク・画像・リスト・引用・コードブロック・表に対応し、`script` / `style` などの非表示要素は出力しない。要素の入れ子が 256 階層を超える HTML は変換しない
 - **`to-plain-text`:** テキストは変換せず、クリップボードの書式 (HTML 形式・RTF) を取り除いてテキストだけにする。Word やブラウザからコピーした内容を、書式なしで貼り付けたいときに使う。書式が無い場合は何もしない。パイプラインのどこに置いても働き、後段のモードがテキストを変えなかった場合も書式を取り除く。ただし最終段が `markdown-to-rich-text` のときは、その書き込みが優先され、書式は取り除かれない
 - **パイプライン:** `html-to-markdown` は先頭に置いたときだけ HTML 形式を読み、`markdown-to-rich-text` はテキスト加工の最終段に置いたときだけ HTML 形式を書き込む。それ以外の位置ではテキスト同士の変換として働く (`markdown-to-rich-text` は `markdown-to-html` と同じ HTML ソースを返す)。例: `--pipeline excel-to-markdown markdown-to-rich-text` で Excel の表を罫線付きの表として貼り付けられる
 

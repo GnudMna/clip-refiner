@@ -14,6 +14,136 @@ const SKIPPED_TAGS: [&str; 8] = [
     "head", "link", "meta", "noscript", "script", "style", "template", "title",
 ];
 
+/// HTML と判定する要素名 (廃止要素を含む)
+const KNOWN_TAGS: [&str; 126] = [
+    "a",
+    "abbr",
+    "acronym",
+    "address",
+    "area",
+    "article",
+    "aside",
+    "audio",
+    "b",
+    "base",
+    "bdi",
+    "bdo",
+    "big",
+    "blockquote",
+    "body",
+    "br",
+    "button",
+    "canvas",
+    "caption",
+    "center",
+    "cite",
+    "code",
+    "col",
+    "colgroup",
+    "data",
+    "datalist",
+    "dd",
+    "del",
+    "details",
+    "dfn",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "embed",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "font",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hgroup",
+    "hr",
+    "html",
+    "i",
+    "iframe",
+    "img",
+    "input",
+    "ins",
+    "kbd",
+    "label",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "map",
+    "mark",
+    "math",
+    "menu",
+    "meta",
+    "meter",
+    "nav",
+    "nobr",
+    "noframes",
+    "noscript",
+    "object",
+    "ol",
+    "optgroup",
+    "option",
+    "output",
+    "p",
+    "param",
+    "picture",
+    "pre",
+    "progress",
+    "q",
+    "rp",
+    "rt",
+    "ruby",
+    "s",
+    "samp",
+    "script",
+    "search",
+    "section",
+    "select",
+    "slot",
+    "small",
+    "source",
+    "span",
+    "strike",
+    "strong",
+    "style",
+    "sub",
+    "summary",
+    "sup",
+    "svg",
+    "table",
+    "tbody",
+    "td",
+    "template",
+    "textarea",
+    "tfoot",
+    "th",
+    "thead",
+    "time",
+    "title",
+    "tr",
+    "track",
+    "tt",
+    "u",
+    "ul",
+    "var",
+    "video",
+    "wbr",
+];
+
 /// 終了タグを持たない要素
 const VOID_TAGS: [&str; 14] = [
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
@@ -42,7 +172,7 @@ const RAW_TEXT_TAGS: [&str; 4] = ["script", "style", "textarea", "title"];
 pub(crate) enum HtmlToMarkdownResult {
     /// 変換した Markdown
     Converted(String),
-    /// HTML タグを含まないため変換しなかった
+    /// HTML のタグで始まらないため変換しなかった
     NotHtml,
     /// 要素の入れ子が `MAX_HTML_NESTING_DEPTH` を超えたため変換しなかった
     TooDeep,
@@ -55,7 +185,7 @@ pub(crate) enum HtmlToMarkdownResult {
 ///
 /// 見出し・段落・強調・リンク・画像・リスト・引用・コードブロック・表 (GFM) に対応する
 /// `script` / `style` などの非表示要素は出力しない
-/// タグを含まないテキストは Markdown 記号のエスケープで壊さないよう変換しない
+/// タグで始まらないテキストは、改行や Markdown 記号を壊さないよう変換しない
 ///
 /// # Arguments
 /// * `html` - 変換対象の HTML (断片またはページ全体)
@@ -66,7 +196,43 @@ pub(crate) fn html_to_markdown(html: &str) -> HtmlToMarkdownResult {
     if !looks_like_html(html) {
         return HtmlToMarkdownResult::NotHtml;
     }
+    convert_html(html)
+}
 
+/// クリップボードの HTML 形式 (`CF_HTML`) の断片を `Markdown` へ変換する
+///
+/// 断片は文字から始まることがあるため、タグが途中にあるだけでも変換する
+/// タグを含まない断片は変換しない
+///
+/// # Arguments
+/// * `html` - 変換対象の `CF_HTML` 断片
+///
+/// # Returns
+/// * `HtmlToMarkdownResult` - 変換結果、または変換しなかった理由
+pub(crate) fn clipboard_html_to_markdown(html: &str) -> HtmlToMarkdownResult {
+    if !contains_tag(html) {
+        return HtmlToMarkdownResult::NotHtml;
+    }
+    convert_html(html)
+}
+
+/// `<名前` / `</名前` / `<!` を含むか判定する
+fn contains_tag(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.windows(2).enumerate().any(|(i, pair)| {
+        if pair[0] != b'<' {
+            return false;
+        }
+        match pair[1] {
+            b'!' => true,
+            b'/' => bytes.get(i + 2).is_some_and(u8::is_ascii_alphabetic),
+            next => next.is_ascii_alphabetic(),
+        }
+    })
+}
+
+/// HTML と判定した入力をパースして `Markdown` へ変換する
+fn convert_html(html: &str) -> HtmlToMarkdownResult {
     // パース時間は入れ子の深さに対して二乗で増えるため、パース前に文字列走査で弾く
     if scan_exceeds_nesting_depth(html, MAX_HTML_NESTING_DEPTH) {
         tracing::debug!("HTML の入れ子が上限を超えているためスキップ (html_to_markdown)");
@@ -101,21 +267,39 @@ pub(crate) fn html_to_markdown(html: &str) -> HtmlToMarkdownResult {
     }
 }
 
-/// HTML タグらしき `<名前` / `</名前` / `<!` を含むか判定する
+/// 先頭が既知の要素のタグか文書型宣言であるかを判定する (前置の空白・BOM・コメントは読み飛ばす)
 ///
-/// `a < b` のような比較式だけのテキストは HTML とみなさない
+/// 文中にタグを含むだけの Markdown やコードは、変換すると改行や記号が壊れるため HTML とみなさない
 fn looks_like_html(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.windows(2).enumerate().any(|(i, pair)| {
-        if pair[0] != b'<' {
-            return false;
-        }
-        match pair[1] {
-            b'!' => true,
-            b'/' => bytes.get(i + 2).is_some_and(u8::is_ascii_alphabetic),
-            next => next.is_ascii_alphabetic(),
-        }
-    })
+    let mut rest = text
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .as_bytes();
+    while rest.starts_with(b"<!--") {
+        rest = rest[find_after(rest, 4, b"-->")..].trim_ascii_start();
+    }
+    match rest {
+        [b'<', b'!', name @ ..] => name
+            .get(..7)
+            .is_some_and(|head| head.eq_ignore_ascii_case(b"doctype")),
+        [b'<', b'/', name @ ..] | [b'<', name @ ..] => is_known_tag(name),
+        _ => false,
+    }
+}
+
+/// 先頭が既知の要素名で、直後がタグ名の区切りであるか判定する
+fn is_known_tag(bytes: &[u8]) -> bool {
+    let len = bytes
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric())
+        .count();
+    let (name, rest) = bytes.split_at(len);
+    let delimited = rest
+        .first()
+        .is_some_and(|&b| b == b'>' || b == b'/' || b.is_ascii_whitespace());
+    delimited
+        && KNOWN_TAGS
+            .iter()
+            .any(|tag| name.eq_ignore_ascii_case(tag.as_bytes()))
 }
 
 /// 変換で使う Markdown の記法
@@ -323,6 +507,58 @@ mod tests {
             assert_eq!(html_to_markdown(text), HtmlToMarkdownResult::NotHtml);
             assert_eq!(html_to_markdown_text(text), text);
         }
+    }
+
+    /// 型引数を含むコードは HTML とみなさず変換しないこと
+    #[test]
+    fn leaves_code_with_type_parameters() {
+        for text in [
+            "Vec<String> と Option<T> を使う",
+            "Vec<Option<u8>>",
+            "List<Object> と Array<Map>",
+            "impl<I> Trait<S> for Foo<P>",
+            "HashMap<K, V>::new()",
+            "連絡先は <user@example.com>、詳細は <https://example.com/>",
+            "<user@example.com> 宛て",
+        ] {
+            assert_eq!(
+                html_to_markdown(text),
+                HtmlToMarkdownResult::NotHtml,
+                "{text}"
+            );
+        }
+    }
+
+    /// タグを途中に含むだけの Markdown やコードは変換しないこと
+    #[test]
+    fn leaves_text_with_embedded_tags() {
+        for text in [
+            "# 見出し\n\n- *項目*<br>次の行\n- `Vec<String>` と `<div>`",
+            "fn f() -> Vec<String> {\n    // <br> を置換\n}",
+            "if a<b && c>d {}",
+            "`<p>x</p>` の書き方",
+            "<!-- メモ -->\n# 見出し<br>",
+        ] {
+            assert_eq!(
+                html_to_markdown(text),
+                HtmlToMarkdownResult::NotHtml,
+                "{text}"
+            );
+        }
+    }
+
+    /// 前置の空白・BOM・コメントを読み飛ばして判定すること
+    #[test]
+    fn converts_html_after_leading_comment() {
+        let html = "\u{feff}\n <!--StartFragment--> <p>x</p>";
+        assert_eq!(html_to_markdown_text(html), "x");
+    }
+
+    /// 大文字表記の HTML も変換すること
+    #[test]
+    fn converts_uppercase_html() {
+        assert_eq!(html_to_markdown_text("<P><B>x</B></P>"), "**x**");
+        assert_eq!(html_to_markdown_text("<!DOCTYPE html><P>x"), "x");
     }
 
     /// 入れ子が上限を超える HTML は変換しないようにすること
