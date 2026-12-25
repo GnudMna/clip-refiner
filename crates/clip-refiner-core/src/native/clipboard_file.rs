@@ -43,6 +43,16 @@ const PNG_FORMAT: &str = "PNG";
 /// 貼り付けたときのファイル名 (拡張子を除く) の日時の書式
 const FILE_STAMP_FORMAT: &str = "%Y%m%d-%H%M%S";
 
+/// 履歴・クラウド同期・監視から除外する形式。いずれも DWORD 0 を値にする
+const EXCLUSION_FORMATS: [&str; 3] = [
+    "ExcludeClipboardContentFromMonitorProcessing",
+    "CanUploadToCloudClipboard",
+    "CanIncludeInClipboardHistory",
+];
+
+/// 除外形式へ書き込む値
+const EXCLUSION_DATA: [u8; 4] = [0; 4];
+
 /// クリップボードを開く最大試行回数
 const OPEN_CLIPBOARD_ATTEMPTS: usize = 10;
 
@@ -81,6 +91,7 @@ struct ImageContent {
     png: Vec<u8>,
     dib: Vec<u8>,
     descriptor: Vec<u8>,
+    excluded: bool,
 }
 
 impl ImageFileHost {
@@ -112,11 +123,18 @@ impl ImageFileHost {
     /// RGBA 画像を、画像と PNG の仮想ファイルとしてクリップボードへ載せる
     ///
     /// 既存のクリップボード内容は消える。書き込みが終わるまで待つ
+    /// `excluded` が `true` の場合は、履歴・クラウド同期・監視の除外形式も載せる
     ///
     /// # Errors
     /// バッファ長が寸法と合わない場合、またはクリップボードへの書き込みに失敗した場合
-    pub(crate) fn write(&self, width: u32, height: u32, rgba: &[u8]) -> io::Result<()> {
-        let content = ImageContent::new(width, height, rgba)?;
+    pub(crate) fn write(
+        &self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        excluded: bool,
+    ) -> io::Result<()> {
+        let content = ImageContent::new(width, height, rgba, excluded)?;
         let (reply, reply_rx) = mpsc::channel();
         self.requests
             .as_ref()
@@ -244,6 +262,11 @@ fn write_content(content: &ImageContent) -> io::Result<()> {
     // `lindex` は `FILEGROUPDESCRIPTORW` 内の位置を表す
     let contents_format = register_format(FILE_CONTENTS_FORMAT)?;
     set_data(&data, contents_format, 0, &content.png)?;
+    if content.excluded {
+        for name in EXCLUSION_FORMATS {
+            set_data(&data, register_format(name)?, -1, &EXCLUSION_DATA)?;
+        }
+    }
 
     set_ole_clipboard(&data)?;
 
@@ -281,11 +304,52 @@ fn persist_image(png_format: u32, content: &ImageContent) -> io::Result<()> {
     if !is_owned_by_current_thread() {
         return Ok(());
     }
-    for (format, bytes) in [(png_format, &content.png), (CF_DIBV5, &content.dib)] {
+    // 除外形式も実データにしないと、提供スレッドの終了とともに消える
+    if content.excluded {
+        add_exclusion_formats()?;
+    }
+    add_image_formats(png_format, &content.png, &content.dib)
+}
+
+/// 開いているクリップボードへ、画像を PNG と `CF_DIBV5` で追加する
+fn add_image_formats(png_format: u32, png: &[u8], dib: &[u8]) -> io::Result<()> {
+    for (format, bytes) in [(png_format, png), (CF_DIBV5, dib)] {
         clipboard_win::raw::set_without_clear(format, bytes)
             .map_err(|e| io::Error::other(format!("画像を書き込めない: {e}")))?;
     }
     Ok(())
+}
+
+/// 開いているクリップボードへ、除外形式を追加する
+fn add_exclusion_formats() -> io::Result<()> {
+    for name in EXCLUSION_FORMATS {
+        clipboard_win::raw::set_without_clear(register_format(name)?, &EXCLUSION_DATA)
+            .map_err(|e| io::Error::other(format!("除外形式を書き込めない: {e}")))?;
+    }
+    Ok(())
+}
+
+// ======================================================================
+// 除外形式付きの画像
+// ======================================================================
+/// RGBA 画像を、履歴・クラウド同期・監視の除外形式付きでクリップボードへ書き込む
+///
+/// 除外形式の無い画像を他のアプリに読ませないよう、1 回のオープンですべて載せる
+/// 除外形式を先に載せ、失敗した場合は画像を書き込まない
+///
+/// # Errors
+/// バッファ長が寸法と合わない場合、またはクリップボードへの書き込みに失敗した場合
+pub(crate) fn write_excluded_image(width: u32, height: u32, rgba: &[u8]) -> io::Result<()> {
+    let png = encode_png(width, height, rgba)?;
+    let dib = encode_dibv5(width, height, rgba)?;
+    let png_format = register_format(PNG_FORMAT)?;
+
+    let _clipboard = clipboard_win::Clipboard::new_attempts(OPEN_CLIPBOARD_ATTEMPTS)
+        .map_err(|e| io::Error::other(format!("クリップボードを開けない: {e}")))?;
+    clipboard_win::raw::empty()
+        .map_err(|e| io::Error::other(format!("クリップボードを消去できない: {e}")))?;
+    add_exclusion_formats()?;
+    add_image_formats(png_format, &png, &dib)
 }
 
 /// クリップボードの所有者が、このスレッドの OLE のウィンドウか
@@ -350,7 +414,7 @@ fn set_data(data: &IDataObject, format: u32, lindex: i32, bytes: &[u8]) -> io::R
 // ======================================================================
 impl ImageContent {
     /// RGBA 画像を、載せる形式それぞれへ変換する
-    fn new(width: u32, height: u32, rgba: &[u8]) -> io::Result<Self> {
+    fn new(width: u32, height: u32, rgba: &[u8], excluded: bool) -> io::Result<Self> {
         let expected_len = u64::from(width) * u64::from(height) * 4;
         if u64::try_from(rgba.len()) != Ok(expected_len) {
             return Err(size_mismatch());
@@ -361,6 +425,7 @@ impl ImageContent {
             dib: encode_dibv5(width, height, rgba)?,
             descriptor: file_group_descriptor(&format!("{stamp}.png"), png.len())?,
             png,
+            excluded,
         })
     }
 }
@@ -532,7 +597,7 @@ mod tests {
     /// 貼り付けるファイルの名前にアプリ名を含めず、日時だけにすること
     #[test]
     fn image_content_names_file_by_timestamp() {
-        let content = ImageContent::new(2, 2, &RGBA_2X2).expect("content");
+        let content = ImageContent::new(2, 2, &RGBA_2X2, false).expect("content");
         let name: String = char::decode_utf16(
             content.descriptor[76..]
                 .as_chunks::<2>()
@@ -553,8 +618,8 @@ mod tests {
     fn host_starts_and_stops() {
         let host = ImageFileHost::start().expect("start");
         // 寸法の合わない画像は、短くても長くてもスレッドへ渡す前に拒否する
-        assert!(host.write(2, 2, &[0; 4]).is_err());
-        assert!(host.write(2, 2, &[0; 20]).is_err());
+        assert!(host.write(2, 2, &[0; 4], false).is_err());
+        assert!(host.write(2, 2, &[0; 20], false).is_err());
         drop(host);
     }
 
@@ -569,7 +634,7 @@ mod tests {
         let descriptor = register_format(FILE_DESCRIPTOR_FORMAT).expect("format");
         let png = register_format(PNG_FORMAT).expect("format");
         let host = ImageFileHost::start().expect("start");
-        host.write(2, 2, &RGBA_2X2).expect("write");
+        host.write(2, 2, &RGBA_2X2, false).expect("write");
 
         assert!(is_format_avail(CF_DIBV5), "ビットマップが無い");
         assert!(is_format_avail(png), "PNG が無い");
@@ -583,5 +648,33 @@ mod tests {
         assert!(is_format_avail(CF_DIBV5), "ビットマップが残っていない");
         assert!(is_format_avail(png), "PNG が残っていない");
         assert!(!is_format_avail(descriptor), "仮想ファイルが残っている");
+    }
+
+    /// 除外形式付きで画像を書き込み、提供スレッドの停止後も除外形式を残すこと
+    ///
+    /// 実クリップボードの内容を書き換えるため、手動実行 (`cargo test -- --ignored`) 専用
+    #[test]
+    #[ignore = "実クリップボードを書き換える"]
+    fn excluded_image_keeps_exclusion_formats() {
+        use clipboard_win::is_format_avail;
+
+        let assert_excluded_image = || {
+            assert!(is_format_avail(CF_DIBV5), "ビットマップが無い");
+            for name in EXCLUSION_FORMATS {
+                assert!(
+                    is_format_avail(register_format(name).expect("format")),
+                    "{name} が無い"
+                );
+            }
+        };
+
+        write_excluded_image(2, 2, &RGBA_2X2).expect("write");
+        assert_excluded_image();
+
+        let host = ImageFileHost::start().expect("start");
+        host.write(2, 2, &RGBA_2X2, true).expect("write");
+        assert_excluded_image();
+        drop(host);
+        assert_excluded_image();
     }
 }

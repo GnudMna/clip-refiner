@@ -394,7 +394,12 @@ fn copy_registered_clip_to_clipboard<C: ImageClipboard + TextClipboard>(
             height,
             rgba,
         }) => {
-            if let Err(e) = clipboard.set_image(width, height, rgba) {
+            let written = if state.with_config(|c| c.keep_clipboard_exclusion) {
+                clipboard.set_excluded_image(width, height, rgba)
+            } else {
+                clipboard.set_image(width, height, rgba)
+            };
+            if let Err(e) = written {
                 ClipboardWriteContext::RegisteredClip
                     .notification()
                     .notify_with_debug(&e);

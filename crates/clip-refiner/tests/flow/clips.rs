@@ -245,3 +245,20 @@ fn copy_does_not_advance_counter_without_issuing_it() {
     assert_eq!(harness.clipboard_text(), "{counter}");
     assert_eq!(harness.with_config_mut(|c| c.clips[0].counter), 0);
 }
+
+/// 登録クリップの画像コピーに、設定に応じて除外形式を付けること
+#[test]
+fn copy_registered_image_marks_excluded_by_setting() {
+    with_temp_config_dir(|| {
+        for keep in [true, false] {
+            let mut harness =
+                ClipboardHarness::with_text("").with_source_image(1, 1, vec![1, 2, 3, 255]);
+            harness.with_config_mut(|c| c.keep_clipboard_exclusion = keep);
+            harness.register_clip_from_clipboard();
+            harness.copy_registered_clip(0);
+
+            assert_eq!(harness.written_image_size(), Some((1, 1)));
+            assert_eq!(harness.clipboard_is_excluded(), keep);
+        }
+    });
+}

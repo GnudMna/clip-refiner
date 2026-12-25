@@ -1,7 +1,7 @@
 //! ワーカーコマンド経路の統合テスト
 
 use clip_refiner::test_helpers::{ClipboardHarness, MonitorMode};
-use clip_refiner_core::RefineMode;
+use clip_refiner_core::{RefineContext, RefineMode};
 
 // ======================================================================
 // テスト
@@ -135,4 +135,28 @@ fn event_mode_history_restore_avoids_immediate_reprocess() {
     assert_eq!(harness.clipboard_text(), "restored-from-history");
     assert!(!harness.run_configured_monitor_update());
     assert_eq!(harness.clipboard_text(), "restored-from-history");
+}
+
+/// 除外形式付きのコピーを手動やワンショットで画像にしても、除外形式を維持すること
+#[test]
+fn image_processing_keeps_exclusion() {
+    for oneshot in [false, true] {
+        let mut harness = ClipboardHarness::with_text("");
+        harness.copy_excel("a\tb");
+        let mut harness = harness.with_excluded_clipboard();
+
+        if oneshot {
+            let _ = harness
+                .process_oneshot_pipeline(vec![RefineMode::ExcelToImage], RefineContext::default());
+        } else {
+            harness.process_mode(RefineMode::ExcelToImage);
+        }
+        assert!(harness.image_written_as_file());
+        assert!(harness.clipboard_is_excluded());
+
+        // 画像から取り消しても維持する
+        harness.undo();
+        assert_eq!(harness.clipboard_text(), "a\tb");
+        assert!(harness.clipboard_is_excluded());
+    }
 }

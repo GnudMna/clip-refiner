@@ -109,6 +109,36 @@ pub trait ImageClipboard {
         self.set_image(width, height, rgba)
     }
 
+    /// `set_image` と同じ内容を、履歴・クラウド同期・監視から除外する形式付きで書き込む
+    ///
+    /// 既定実装は除外形式を付けず `set_image` と同じ
+    ///
+    /// # Errors
+    /// クリップボードへの書き込みに失敗した場合
+    fn set_excluded_image(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        self.set_image(width, height, rgba)
+    }
+
+    /// `set_image_as_file` と同じ内容を、履歴・クラウド同期・監視から除外する形式付きで書き込む
+    ///
+    /// 既定実装はファイルを載せず `set_excluded_image` と同じ
+    ///
+    /// # Errors
+    /// ビットマップの書き込みに失敗した場合。仮想ファイルを載せられなくてもビットマップは書き込み、エラーにしない
+    fn set_excluded_image_as_file(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        self.set_excluded_image(width, height, rgba)
+    }
+
     /// Excel 固有の形式 (BIFF・XML Spreadsheet) がクリップボードにあるか判定する
     ///
     /// 描画ビットマップの到着を待つかどうかの判断に使う
@@ -247,6 +277,17 @@ impl ImageClipboard for arboard::Clipboard {
             },
         )
         .map_err(|e| ClipboardIoError::WriteFailed(e.to_string()))
+    }
+
+    // arboard は画像の書き込みで除外指定を無視するため、自前で書き込む
+    fn set_excluded_image(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        crate::native::clipboard_file::write_excluded_image(width, height, &rgba)
+            .map_err(|e| ClipboardIoError::WriteFailed(e.to_string()))
     }
 
     fn has_excel_format(&mut self) -> bool {

@@ -157,7 +157,11 @@ impl<C: TextClipboard + ImageClipboard> ImageClipboard for ObservedClipboard<'_,
         rgba: Vec<u8>,
     ) -> Result<(), ClipboardIoError> {
         self.ensure_unchanged()?;
-        self.inner.set_image(width, height, rgba)?;
+        if self.keep_exclusion {
+            self.inner.set_excluded_image(width, height, rgba)?;
+        } else {
+            self.inner.set_image(width, height, rgba)?;
+        }
         self.accept_own_write();
         Ok(())
     }
@@ -169,7 +173,11 @@ impl<C: TextClipboard + ImageClipboard> ImageClipboard for ObservedClipboard<'_,
         rgba: Vec<u8>,
     ) -> Result<(), ClipboardIoError> {
         self.ensure_unchanged()?;
-        self.inner.set_image_as_file(width, height, rgba)?;
+        if self.keep_exclusion {
+            self.inner.set_excluded_image_as_file(width, height, rgba)?;
+        } else {
+            self.inner.set_image_as_file(width, height, rgba)?;
+        }
         self.accept_own_write();
         Ok(())
     }
@@ -218,6 +226,22 @@ mod tests {
 
         assert!(guarded.set_text("processed".to_string()).is_ok());
         assert!(inner.is_excluded_from_monitoring());
+    }
+
+    /// 除外形式を維持する設定では、画像の書き込みにも除外形式を付けること
+    #[test]
+    fn keeping_exclusion_writes_excluded_image() {
+        let mut inner = InMemoryTextClipboard::with_text("secret").excluded_from_monitoring();
+        let token = inner.change_token();
+        let mut guarded =
+            ObservedClipboard::new(&mut inner, "secret", token).keeping_exclusion(true);
+
+        // ビットマップのみの書き込みと、ファイルとしても貼り付けられる書き込みの両方
+        assert!(guarded.set_image(1, 1, vec![0; 4]).is_ok());
+        assert!(guarded.inner.is_excluded_from_monitoring());
+        assert!(guarded.set_image_as_file(1, 1, vec![0; 4]).is_ok());
+        assert!(inner.is_excluded_from_monitoring());
+        assert!(inner.image_written_as_file());
     }
 
     /// 除外形式を維持しない場合は、書き込みで除外形式が消えること

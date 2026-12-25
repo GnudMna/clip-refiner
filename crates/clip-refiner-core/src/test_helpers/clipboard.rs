@@ -328,6 +328,7 @@ impl ImageClipboard for InMemoryTextClipboard {
     ) -> Result<(), ClipboardIoError> {
         // OS クリップボードと同様に、画像の書き込みで他の形式を消す
         self.text.clear();
+        self.excluded_from_monitoring = false;
         self.text_unavailable = true;
         self.html = None;
         self.rtf = None;
@@ -347,6 +348,28 @@ impl ImageClipboard for InMemoryTextClipboard {
     ) -> Result<(), ClipboardIoError> {
         self.set_image(width, height, rgba)?;
         self.image_written_as_file = true;
+        Ok(())
+    }
+
+    fn set_excluded_image(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        self.set_image(width, height, rgba)?;
+        self.excluded_from_monitoring = true;
+        Ok(())
+    }
+
+    fn set_excluded_image_as_file(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        self.set_image_as_file(width, height, rgba)?;
+        self.excluded_from_monitoring = true;
         Ok(())
     }
 
