@@ -113,7 +113,8 @@ impl AppConfig {
     /// * `Result<ConfigDiskReload, ConfigReloadError>` - 読み込んだ設定と移行・警告メタデータ
     ///
     /// # Errors
-    /// 設定ファイルパスの取得失敗、ファイルが存在しない、読み取り失敗、TOML 解析失敗のいずれか
+    /// 設定ファイルパスの取得失敗、ファイルが存在しない、読み取り失敗、TOML 解析失敗、
+    /// 設定項目が 1 つも無いのいずれか
     pub fn reload_from_disk() -> Result<ConfigDiskReload, ConfigReloadError> {
         let config_path =
             get_config_file_path().map_err(|e| ConfigReloadError::Path(e.to_string()))?;
@@ -130,6 +131,11 @@ impl AppConfig {
                     ConfigReloadError::Read(e.to_string())
                 }
             })?;
+
+        // エディタが上書きする途中の空の本文を反映すると、全項目が既定値になり履歴も消える
+        if has_no_settings(&content) {
+            return Err(ConfigReloadError::Parse("設定項目がありません".to_string()));
+        }
 
         let parsed =
             parse_config_toml(&content).map_err(|e| ConfigReloadError::Parse(e.to_string()))?;
@@ -256,6 +262,11 @@ pub(super) fn parse_config_toml(content: &str) -> Result<ParsedConfigToml, toml:
         config,
         unknown_keys,
     })
+}
+
+/// 本文が空、または空白とコメントだけかどうかを返す
+fn has_no_settings(content: &str) -> bool {
+    toml::from_str::<toml::Table>(content).is_ok_and(|table| table.is_empty())
 }
 
 /// スキーマ移行と読み込み後フラグ
@@ -397,6 +408,31 @@ mod tests {
 
             assert_eq!(outcome.fallback, None);
             assert_eq!(outcome.config.interval_ms, 2500);
+        });
+    }
+
+    /// 再読み込みは、設定項目が無い本文を解析失敗とすること
+    #[test]
+    fn reload_rejects_content_without_settings() {
+        crate::test_helpers::with_temp_config_dir(|| {
+            let path = get_config_file_path().expect("path");
+
+            // 空、空白だけ、コメントだけの順に確認する
+            for content in ["", " \r\n\t\n", "# ClipRefiner\n\n# mode = \"Trim\"\n"] {
+                fs::write(&path, content).expect("write");
+                assert!(
+                    matches!(
+                        AppConfig::reload_from_disk(),
+                        Err(ConfigReloadError::Parse(_))
+                    ),
+                    "本文: {content:?}"
+                );
+            }
+
+            // 項目が 1 つでもあれば反映する
+            fs::write(&path, "history_enabled = true\n").expect("write");
+            let reloaded = AppConfig::reload_from_disk().expect("reload");
+            assert!(reloaded.config.history_enabled);
         });
     }
 

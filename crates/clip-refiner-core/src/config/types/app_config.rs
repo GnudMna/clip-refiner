@@ -20,6 +20,22 @@ fn default_config_version() -> u32 {
     consts::CONFIG_VERSION
 }
 
+/// 変換モードの既定値を返す
+///
+/// # Returns
+/// * `RefineMode` - 常に `RefineMode::UrlDecode`
+fn default_mode() -> RefineMode {
+    RefineMode::UrlDecode
+}
+
+/// 監視周期の既定値を返す
+///
+/// # Returns
+/// * `u64` - 監視周期 (ミリ秒)
+fn default_interval_ms() -> u64 {
+    1000
+}
+
 /// 履歴の最大保持数を返す
 ///
 /// # Returns
@@ -67,11 +83,13 @@ pub struct AppConfig {
     #[serde(default)]
     pub auto_refine_enabled: bool,
     /// 最後に使用した(または常駐時に使用する)変換モード
+    #[serde(default = "default_mode")]
     pub mode: RefineMode,
     /// 監視時に順に適用する変換モードの連鎖 (空の場合は `mode` のみを使用)
     #[serde(default)]
     pub pipeline: Vec<RefineMode>,
     /// 監視周期(ミリ秒)。ポーリング方式の場合に使用される
+    #[serde(default = "default_interval_ms")]
     pub interval_ms: u64,
     /// 使用する監視方式 (`Event` 既定。`Polling` も可)
     #[serde(default)]
@@ -130,9 +148,9 @@ impl Default for AppConfig {
         Self {
             version: consts::CONFIG_VERSION,
             auto_refine_enabled: false,
-            mode: RefineMode::UrlDecode,
+            mode: default_mode(),
             pipeline: Vec::new(),
-            interval_ms: 1000,
+            interval_ms: default_interval_ms(),
             monitor_mode: MonitorMode::default(),
             selector_webview_retention: SelectorWebviewRetention::default(),
             selector_webview_idle_minutes: consts::DEFAULT_SELECTOR_WEBVIEW_IDLE_MINUTES,

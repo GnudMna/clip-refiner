@@ -219,6 +219,25 @@ interval_ms = 500
         assert_eq!(prepared.interval_ms, 500);
     }
 
+    /// `mode` と `interval_ms` を省略した TOML は、その項目だけを既定値にして他の項目を保持すること
+    #[test]
+    fn omitted_mode_and_interval_keep_other_values() {
+        let defaults = AppConfig::default();
+
+        // 片方ずつ省略しても、指定した側の値は残る
+        let config: AppConfig =
+            toml::from_str("interval_ms = 500\nhistory_enabled = true\n").expect("mode の省略");
+        assert_eq!(config.mode, defaults.mode);
+        assert_eq!(config.interval_ms, 500);
+        assert!(config.history_enabled);
+
+        let config: AppConfig = toml::from_str("mode = \"Trim\"\nhistory_enabled = true\n")
+            .expect("interval_ms の省略");
+        assert_eq!(config.mode, RefineMode::Trim);
+        assert_eq!(config.interval_ms, defaults.interval_ms);
+        assert!(config.history_enabled);
+    }
+
     /// 現行 version の TOML は移行せず、`pipeline` など既存項目を保持すること
     #[test]
     fn test_prepare_loaded_keeps_current_toml_with_pipeline() {
