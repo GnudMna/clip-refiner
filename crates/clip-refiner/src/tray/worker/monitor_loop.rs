@@ -391,26 +391,16 @@ impl MonitorLoopState {
     }
 
     /// 観測結果に応じて変更トークンを更新する
+    ///
+    /// 書き戻した場合は書き戻し直後のトークンまで進める。通知の表示中などに入ったコピーは
+    /// トークンが異なるため、次のティックで処理する
+    /// 自身の書き戻しによる変更はトークン一致で読み飛ばされ判定側の `last_written` が消費されないため、
+    /// ここで消す。消さないと直後に同じ文字列をコピーしたとき、書き戻しのエコーと誤認して加工されない
     fn apply_token_after_observe(
         monitor: &mut Self,
         state: &Arc<AppState>,
         token: u64,
         result: ClipboardObserveResult,
-    ) {
-        Self::apply_token_with_current(monitor, state, token, result, clipboard_seq::token());
-    }
-
-    /// 書き戻し後の現在トークンを受け取って変更トークンを更新する
-    ///
-    /// 書き戻しを反映したトークンを取得できた場合、自身の書き戻しによる変更はトークン一致で
-    /// 読み飛ばされ判定側の `last_written` が消費されないため、ここで消す
-    /// 消さないと直後に同じ文字列をコピーしたとき、書き戻しのエコーと誤認して加工されない
-    fn apply_token_with_current(
-        monitor: &mut Self,
-        state: &Arc<AppState>,
-        token: u64,
-        result: ClipboardObserveResult,
-        current_token: Option<u64>,
     ) {
         match result {
             ClipboardObserveResult::ReadFailed => monitor.schedule_read_retry(token),
@@ -418,10 +408,10 @@ impl MonitorLoopState {
                 monitor.clear_read_retry();
                 monitor.last_token = token;
             }
-            ClipboardObserveResult::ClipboardWritten => {
+            ClipboardObserveResult::ClipboardWritten(written_token) => {
                 monitor.clear_read_retry();
-                monitor.last_token = current_token.unwrap_or(token);
-                if current_token.is_some() {
+                monitor.last_token = written_token.unwrap_or(token);
+                if written_token.is_some() {
                     state
                         .clipboard_session()
                         .with_processed_state(|ps| ps.last_written = None);
@@ -500,12 +490,11 @@ mod tests {
     fn written_clears_last_written_when_token_available() {
         let (state, mut monitor) = state_with_last_written();
 
-        MonitorLoopState::apply_token_with_current(
+        MonitorLoopState::apply_token_after_observe(
             &mut monitor,
             &state,
             5,
-            ClipboardObserveResult::ClipboardWritten,
-            Some(6),
+            ClipboardObserveResult::ClipboardWritten(Some(6)),
         );
 
         // 書き戻し後のトークンへ進み、エコー用の記録は残さない
@@ -523,12 +512,11 @@ mod tests {
     fn written_keeps_last_written_when_token_unavailable() {
         let (state, mut monitor) = state_with_last_written();
 
-        MonitorLoopState::apply_token_with_current(
+        MonitorLoopState::apply_token_after_observe(
             &mut monitor,
             &state,
             5,
-            ClipboardObserveResult::ClipboardWritten,
-            None,
+            ClipboardObserveResult::ClipboardWritten(None),
         );
 
         assert_eq!(monitor.last_token, 5);
@@ -702,44 +690,40 @@ mod tests {
         let (state, mut monitor) = state_with_last_written();
 
         for _ in 0..READ_RETRY_MAX {
-            MonitorLoopState::apply_token_with_current(
+            MonitorLoopState::apply_token_after_observe(
                 &mut monitor,
                 &state,
                 5,
                 ClipboardObserveResult::ReadFailed,
-                Some(5),
             );
             assert!(monitor.retry_due.is_some());
             assert_eq!(monitor.last_token, 0);
         }
         // 上限到達で諦め、トークンを進めて再試行状態を破棄する
-        MonitorLoopState::apply_token_with_current(
+        MonitorLoopState::apply_token_after_observe(
             &mut monitor,
             &state,
             5,
             ClipboardObserveResult::ReadFailed,
-            Some(5),
         );
         assert_eq!(monitor.last_token, 5);
         assert!(monitor.retry_due.is_none());
         assert!(monitor.retry_token.is_none());
 
         // 別のトークンでは再び再試行する
-        MonitorLoopState::apply_token_with_current(
+        MonitorLoopState::apply_token_after_observe(
             &mut monitor,
             &state,
             6,
             ClipboardObserveResult::ReadFailed,
-            Some(6),
         );
         assert!(monitor.retry_due.is_some());
 
-        MonitorLoopState::apply_token_with_current(
+        MonitorLoopState::apply_token_after_observe(
             &mut monitor,
             &state,
             6,
             ClipboardObserveResult::Observed,
-            Some(6),
         );
         assert!(monitor.retry_due.is_none());
         assert_eq!(monitor.last_token, 6);
@@ -774,12 +758,11 @@ mod tests {
     fn observed_keeps_last_written() {
         let (state, mut monitor) = state_with_last_written();
 
-        MonitorLoopState::apply_token_with_current(
+        MonitorLoopState::apply_token_after_observe(
             &mut monitor,
             &state,
             5,
             ClipboardObserveResult::Observed,
-            Some(6),
         );
 
         assert_eq!(monitor.last_token, 5);

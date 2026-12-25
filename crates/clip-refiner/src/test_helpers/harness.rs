@@ -401,7 +401,7 @@ impl ClipboardHarness {
             observe_continuous_record(&mut self.clipboard, &self.state);
             return false;
         }
-        handle_clipboard_update(
+        let result = handle_clipboard_update(
             &mut self.clipboard,
             &self.state,
             &snap,
@@ -411,7 +411,8 @@ impl ClipboardHarness {
                 ClipboardTrigger::PollingChanged
             },
             &self.refine_ctx,
-        ) == ClipboardObserveResult::ClipboardWritten
+        );
+        matches!(result, ClipboardObserveResult::ClipboardWritten(_))
     }
 
     /// 設定の `monitor_mode` に応じた `event_driven` フラグで監視更新を実行する

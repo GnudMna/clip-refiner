@@ -25,7 +25,9 @@ pub(crate) enum ClipboardObserveResult {
     /// 観測のみ (連続記録・スキップ・変更なし)
     Observed,
     /// 加工によりクリップボードを書き換えた
-    ClipboardWritten,
+    ///
+    /// 値は書き戻し直後の変更トークン。取得できない環境では `None`
+    ClipboardWritten(Option<u64>),
 }
 
 /// クリップボード変更を検知した経路
@@ -203,7 +205,7 @@ pub(crate) fn handle_clipboard_update<C: TextClipboard + ImageClipboard + HtmlCl
     }
 
     if updated {
-        ClipboardObserveResult::ClipboardWritten
+        ClipboardObserveResult::ClipboardWritten(observed.token())
     } else {
         ClipboardObserveResult::Observed
     }
@@ -637,7 +639,11 @@ mod tests {
             ClipboardTrigger::Event,
             &RefineContext::default(),
         );
-        assert_eq!(result, ClipboardObserveResult::ClipboardWritten);
+        // 返すトークンは、書き戻し直後のもの
+        assert_eq!(
+            result,
+            ClipboardObserveResult::ClipboardWritten(clipboard.change_token())
+        );
         assert_eq!(clipboard.text(), "second");
     }
 
@@ -677,7 +683,10 @@ mod tests {
             &RefineContext::default(),
         );
 
-        assert_eq!(result, ClipboardObserveResult::ClipboardWritten);
+        assert_eq!(
+            result,
+            ClipboardObserveResult::ClipboardWritten(clipboard.change_token())
+        );
         assert_eq!(clipboard.written_image_size(), Some((1, 1)));
     }
 
