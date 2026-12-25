@@ -96,8 +96,12 @@ impl MonitorLoopState {
             &mut self.continuous_record_synced,
             state.with_config(|c| c.continuous_record_enabled),
         );
-        if !clipboard.is_excluded_from_monitoring() {
-            let text = clipboard.get_text().unwrap_or_default();
+        let read_token = clipboard.change_token();
+        let text = (!clipboard.is_excluded_from_monitoring())
+            .then(|| clipboard.get_text().unwrap_or_default())
+            // 除外判定の後に別のコピーが入った本文は扱わず、次のティックで観測する
+            .filter(|_| read_token.is_none() || clipboard.change_token() == read_token);
+        if let Some(text) = text {
             let token_changed = new_token != self.last_token;
             let already_seen = state
                 .clipboard_session()
@@ -558,6 +562,25 @@ mod tests {
         assert_eq!(
             state.clipboard_session().continuous_record_texts(),
             vec!["while-enabled".to_string()]
+        );
+    }
+
+    /// 再同期の除外判定の後に監視除外指定付きのコピーが入っても、連続記録キューへ積まないこと
+    #[test]
+    fn reset_skips_excluded_copy_made_after_check() {
+        let state = Arc::new(test_app_state());
+        state.with_config_mut(|c| c.continuous_record_enabled = true);
+        let mut monitor = MonitorLoopState::new();
+        let mut clipboard = InMemoryTextClipboard::with_text("initial");
+        monitor.reset_with_token(&mut clipboard, &state, 1);
+
+        let mut clipboard = InMemoryTextClipboard::with_text("public")
+            .with_external_copy_after_read("secret", true);
+        monitor.reset_with_token(&mut clipboard, &state, 2);
+
+        assert_eq!(
+            state.clipboard_session().continuous_record_texts(),
+            Vec::<String>::new()
         );
     }
 

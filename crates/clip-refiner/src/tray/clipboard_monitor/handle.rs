@@ -127,6 +127,13 @@ pub(crate) fn handle_clipboard_update<C: TextClipboard + ImageClipboard + HtmlCl
         Err(_) => return ClipboardObserveResult::ReadFailed,
     };
 
+    // 除外判定の後に別のコピーが入った場合、読んだ本文は判定対象と異なるため扱わない
+    // 加工結果が変更なしだと書き戻し前の照合を通らないため、ここで確認する
+    if token.is_some() && clipboard.change_token() != token {
+        crate::log_debug!("読み取り中にクリップボードが更新されたため加工をスキップ");
+        return ClipboardObserveResult::Observed;
+    }
+
     if text.is_empty() {
         // 登録クリップのコピーや手動加工など、自身が書き込んだ画像は加工しない
         if state.clipboard_session().is_image_set(token) {
@@ -578,6 +585,29 @@ mod tests {
             .with_processed_state(|s| s.clone());
         assert!(!ps.matches_last_seen("  public  "));
         assert!(!ps.matches_last_written("public"));
+    }
+
+    /// 除外判定の後に監視除外指定付きのコピーが入り、加工結果が変更なしでも履歴に残さないこと
+    #[test]
+    fn handle_update_skips_unchanged_excluded_copy_made_after_check() {
+        let state = Arc::new(crate::tray::state::test_app_state());
+        let snap = test_snapshot(vec![RefineMode::Trim], true, false);
+        let mut clipboard = InMemoryTextClipboard::with_text("public")
+            .with_external_copy_after_read("secret", true);
+
+        let result = handle_clipboard_update(
+            &mut clipboard,
+            &state,
+            &snap,
+            ClipboardTrigger::Event,
+            &RefineContext::default(),
+        );
+
+        assert_eq!(result, ClipboardObserveResult::Observed);
+        assert_eq!(
+            state.clipboard_session().history_texts(),
+            Vec::<String>::new()
+        );
     }
 
     /// 読み取り後に別のコピーが入った場合、加工結果で上書きしないようにすること
