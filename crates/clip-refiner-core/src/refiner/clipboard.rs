@@ -49,6 +49,9 @@ pub enum ClipboardProcessError {
     /// 正規表現マッチが制限時間を超過した
     #[error("正規表現の実行が制限時間を超えました")]
     RegexTimedOut,
+    /// 正規表現パターンが構文エラーか長さ上限超過でコンパイルできない
+    #[error("正規表現パターンが無効です")]
+    InvalidRegex,
     /// JSON / YAML / Markdown パーサー入力が上限を超えている
     #[error("テキストがパーサー上限を超えています")]
     ParserInputTooLarge,
@@ -92,6 +95,9 @@ impl ClipboardProcessError {
                 "正規表現の実行が制限時間 ({} 秒) を超えたため、元のテキストを維持しました",
                 REGEX_MATCH_TIMEOUT_MS / 1000
             )),
+            Self::InvalidRegex => {
+                Cow::Borrowed("正規表現パターンが無効なため、元のテキストを維持しました")
+            }
             Self::ParserInputTooLarge => Cow::Owned(format!(
                 "テキストがパーサー上限 ({}) を超えているため加工しませんでした",
                 format_mib(MAX_PARSER_INPUT_BYTES)
@@ -126,6 +132,7 @@ impl ClipboardProcessError {
             self,
             Self::TextTooLarge
                 | Self::RegexTimedOut
+                | Self::InvalidRegex
                 | Self::ParserInputTooLarge
                 | Self::HtmlNestingTooDeep
                 | Self::ParseFailed(_)
@@ -160,7 +167,7 @@ impl From<ClipboardIoError> for ClipboardProcessError {
 /// * `Err(ClipboardProcessError::NoText)` - テキストが空
 ///
 /// # Errors
-/// テキストが空、サイズ上限を超えている場合、または変更がなく正規表現のタイムアウト・パーサー入力上限超過・HTML の入れ子上限超過・JSON / YAML のパース失敗で打ち切られた場合
+/// テキストが空、サイズ上限を超えている場合、または変更がなく無効な正規表現パターン・正規表現のタイムアウト・パーサー入力上限超過・HTML の入れ子上限超過・JSON / YAML のパース失敗で打ち切られた場合
 pub fn apply_pipeline_to_text(
     text: &str,
     pipeline: &[RefineMode],
@@ -187,6 +194,7 @@ pub fn apply_pipeline_to_text(
         }
         None => match ctx.take_skip_reason() {
             Some(RefineSkipReason::RegexTimedOut) => Err(ClipboardProcessError::RegexTimedOut),
+            Some(RefineSkipReason::InvalidRegex) => Err(ClipboardProcessError::InvalidRegex),
             Some(RefineSkipReason::ParserInputTooLarge) => {
                 Err(ClipboardProcessError::ParserInputTooLarge)
             }
@@ -217,7 +225,7 @@ pub fn apply_pipeline_to_text(
 /// * `Err(ClipboardProcessError)` - 読み取り・書き込み失敗、またはテキストがない
 ///
 /// # Errors
-/// クリップボード I/O 失敗、空テキスト、サイズ上限超過、正規表現のタイムアウト、画像取得失敗のいずれか
+/// クリップボード I/O 失敗、空テキスト、サイズ上限超過、無効な正規表現パターン、正規表現のタイムアウト、画像取得失敗のいずれか
 pub fn process_clipboard<C: TextClipboard + ImageClipboard + HtmlClipboard>(
     clipboard: &mut C,
     mode: RefineMode,
@@ -241,7 +249,7 @@ pub fn process_clipboard<C: TextClipboard + ImageClipboard + HtmlClipboard>(
 /// * `Err(ClipboardProcessError)` - 読み取り・書き込み失敗、またはテキストがない
 ///
 /// # Errors
-/// クリップボード I/O 失敗、空テキスト、サイズ上限超過、正規表現のタイムアウト、画像取得失敗のいずれか
+/// クリップボード I/O 失敗、空テキスト、サイズ上限超過、無効な正規表現パターン、正規表現のタイムアウト、画像取得失敗のいずれか
 pub fn process_clipboard_pipeline<C: TextClipboard + ImageClipboard + HtmlClipboard>(
     clipboard: &mut C,
     pipeline: &[RefineMode],
@@ -337,7 +345,7 @@ fn is_excel_tsv(text: &str) -> bool {
 /// * `Err(ClipboardProcessError)` - 読み取り・書き込み失敗、またはテキストがない
 ///
 /// # Errors
-/// パイプラインが空、クリップボード I/O 失敗、空テキスト、サイズ上限超過、正規表現のタイムアウト、画像取得失敗のいずれか
+/// パイプラインが空、クリップボード I/O 失敗、空テキスト、サイズ上限超過、無効な正規表現パターン、正規表現のタイムアウト、画像取得失敗のいずれか
 pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlClipboard>(
     clipboard: &mut C,
     pipeline: &[RefineMode],

@@ -77,6 +77,16 @@ fn apply_pipeline_to_text_reports_parser_input_too_large() {
     );
 }
 
+/// 無効な正規表現パターンは変更なしではなく `InvalidRegex` になること
+#[test]
+fn apply_pipeline_to_text_reports_invalid_regex() {
+    let ctx = RefineContext::with_regex(crate::config::RegexSettings::single("(", ""));
+    let result = apply_pipeline_to_text("text", &[RefineMode::RegexReplace], &ctx);
+    // 打ち切りとして扱う
+    assert_eq!(result, Err(ClipboardProcessError::InvalidRegex));
+    assert!(ClipboardProcessError::InvalidRegex.is_skip());
+}
+
 /// 変更がなくパースに失敗した場合は、理由付きの `ParseFailed` になるようにすること
 #[test]
 fn apply_pipeline_to_text_reports_parse_failure() {

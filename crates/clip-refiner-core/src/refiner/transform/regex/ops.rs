@@ -11,8 +11,10 @@ use crate::refiner::context::{RefineContext, RefineSkipReason};
 // ステップ結果
 // ======================================================================
 enum StepOutcome {
-    /// パターン空またはコンパイル失敗でスキップ
+    /// パターンが空のためスキップ
     Skipped,
+    /// パターンをコンパイルできない
+    Invalid,
     /// テキスト変化なし
     Unchanged,
     /// テキストが変化した
@@ -29,8 +31,7 @@ enum StepOutcome {
 /// 正規表現に一致する部分を置換文字列へ変換する
 ///
 /// 有効プリセットのステップを上から順に適用する
-/// パターンが無効なステップはスキップする
-/// マッチ実行が制限時間を超えた場合は元のテキストを返す
+/// パターンが無効なステップがある場合、マッチ実行が制限時間を超えた場合は元のテキストを返す
 ///
 /// # Arguments
 /// * `text` - 加工対象のテキスト
@@ -50,7 +51,7 @@ pub(crate) fn regex_replace<'a>(text: &'a str, ctx: &RefineContext) -> Cow<'a, s
 /// 正規表現に一致する部分をすべて抽出し、改行で結合する
 ///
 /// 有効プリセットのステップを上から順に適用する
-/// 一致がない場合、パターンが無効な場合はスキップし、タイムアウト時は元のテキストを返す
+/// 一致がないステップはスキップし、パターンが無効な場合とタイムアウト時は元のテキストを返す
 ///
 /// # Arguments
 /// * `text` - 加工対象のテキスト
@@ -68,7 +69,7 @@ pub(crate) fn regex_extract<'a>(text: &'a str, ctx: &RefineContext) -> Cow<'a, s
 /// 正規表現に一致する部分を削除する
 ///
 /// 有効プリセットのステップを上から順に適用する
-/// パターンが無効なステップはスキップし、タイムアウト時は元のテキストを返す
+/// パターンが無効な場合とタイムアウト時は元のテキストを返す
 ///
 /// # Arguments
 /// * `text` - 加工対象のテキスト
@@ -88,7 +89,7 @@ pub(crate) fn regex_delete<'a>(text: &'a str, ctx: &RefineContext) -> Cow<'a, st
 /// 正規表現でテキストを分割し、改行で結合する
 ///
 /// 有効プリセットのステップを上から順に適用する
-/// パターンが無効なステップはスキップし、タイムアウト時は元のテキストを返す
+/// パターンが無効な場合とタイムアウト時は元のテキストを返す
 ///
 /// # Arguments
 /// * `text` - 加工対象のテキスト
@@ -116,6 +117,10 @@ where
     for step in &steps {
         match apply_step(&current, step, ctx) {
             StepOutcome::Skipped | StepOutcome::Unchanged => {}
+            StepOutcome::Invalid => {
+                ctx.record_skip(RefineSkipReason::InvalidRegex);
+                return Cow::Borrowed(text);
+            }
             StepOutcome::Changed(next) => {
                 current = next;
                 changed = true;
@@ -146,7 +151,7 @@ fn apply_replace_step(
     replacement: &str,
 ) -> StepOutcome {
     let Some(re) = compiled_regex(ctx, step) else {
-        return StepOutcome::Skipped;
+        return unavailable_outcome(step);
     };
 
     let owned_text = text.to_owned();
@@ -163,7 +168,7 @@ fn apply_replace_step(
 
 fn apply_extract_step(text: &str, step: &RegexStep, ctx: &RefineContext) -> StepOutcome {
     let Some(re) = compiled_regex(ctx, step) else {
-        return StepOutcome::Skipped;
+        return unavailable_outcome(step);
     };
 
     let owned_text = text.to_owned();
@@ -177,7 +182,7 @@ fn apply_extract_step(text: &str, step: &RegexStep, ctx: &RefineContext) -> Step
 
 fn apply_split_step(text: &str, step: &RegexStep, ctx: &RefineContext) -> StepOutcome {
     let Some(re) = compiled_regex(ctx, step) else {
-        return StepOutcome::Skipped;
+        return unavailable_outcome(step);
     };
 
     let owned_text = text.to_owned();
@@ -191,6 +196,15 @@ fn apply_split_step(text: &str, step: &RegexStep, ctx: &RefineContext) -> StepOu
 /// ステップに対応するコンパイル済み正規表現を返す
 fn compiled_regex(ctx: &RefineContext, step: &RegexStep) -> Option<regex::Regex> {
     ctx.regex_cache_mut().get_or_compile(step).cloned()
+}
+
+/// 正規表現を用意できないステップの結果を返す
+fn unavailable_outcome(step: &RegexStep) -> StepOutcome {
+    if step.pattern.is_empty() {
+        StepOutcome::Skipped
+    } else {
+        StepOutcome::Invalid
+    }
 }
 
 // ======================================================================
@@ -308,13 +322,35 @@ mod tests {
         });
     }
 
-    /// 無効なパターンはスキップして元のテキストを返すようにすること
+    /// 無効なパターンは理由を記録して元のテキストを返すこと
     #[test]
     fn test_invalid_pattern_returns_original() {
         with_pool_test_lock(|| {
-            let ctx = RefineContext::with_regex(RegexSettings::single("[unclosed", ""));
-            assert!(matches!(regex_replace("text", &ctx), Cow::Borrowed(_)));
-            assert!(ctx.take_skip_reason().is_none());
+            let ctx = RefineContext::with_regex(RegexSettings::single("(", ""));
+            // どの操作でも同じ扱いにする
+            for apply in [regex_replace, regex_extract, regex_delete, regex_split] {
+                assert!(matches!(apply("text", &ctx), Cow::Borrowed(_)));
+                assert_eq!(ctx.take_skip_reason(), Some(RefineSkipReason::InvalidRegex));
+            }
+        });
+    }
+
+    /// 後段のパターンが無効な場合は前段の置換も適用しないこと
+    #[test]
+    fn test_invalid_later_step_discards_earlier_changes() {
+        with_pool_test_lock(|| {
+            let ctx = ctx_with_steps(vec![
+                RegexStep {
+                    pattern: "text".to_string(),
+                    ..RegexStep::default()
+                },
+                RegexStep {
+                    pattern: "(".to_string(),
+                    ..RegexStep::default()
+                },
+            ]);
+            assert_eq!(regex_replace("text", &ctx), "text");
+            assert_eq!(ctx.take_skip_reason(), Some(RefineSkipReason::InvalidRegex));
         });
     }
 
@@ -324,6 +360,7 @@ mod tests {
         with_pool_test_lock(|| {
             let ctx = RefineContext::default();
             assert!(matches!(regex_replace("text", &ctx), Cow::Borrowed(_)));
+            assert!(ctx.take_skip_reason().is_none());
         });
     }
 

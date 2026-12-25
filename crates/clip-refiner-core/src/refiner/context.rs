@@ -16,6 +16,8 @@ use crate::config::RegexSettings;
 pub enum RefineSkipReason {
     /// 正規表現マッチが制限時間を超過した
     RegexTimedOut,
+    /// 正規表現パターンが構文エラーか長さ上限超過でコンパイルできない
+    InvalidRegex,
     /// JSON / YAML / Markdown パーサー入力が上限を超えた
     ParserInputTooLarge,
     /// HTML の要素の入れ子が上限を超えた

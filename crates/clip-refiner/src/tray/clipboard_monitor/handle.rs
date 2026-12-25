@@ -304,13 +304,14 @@ pub(crate) fn record_clipboard_outcome(
             state.clipboard_session().record_image_written();
             true
         }
-        // パース失敗は加工されなかった入力として、変更なしと同じく履歴に残す
+        // パース失敗と無効な正規表現は加工されなかった入力として、変更なしと同じく履歴に残す
         Ok(ClipboardProcessOutcome::Unchanged)
         | Err(
             ClipboardProcessError::ReadFailed(_)
             | ClipboardProcessError::WriteFailed(_)
             | ClipboardProcessError::NoImage
-            | ClipboardProcessError::ParseFailed(_),
+            | ClipboardProcessError::ParseFailed(_)
+            | ClipboardProcessError::InvalidRegex,
         ) => {
             state
                 .clipboard_session()
@@ -502,6 +503,23 @@ mod tests {
         assert_eq!(
             state.clipboard_session().history_texts(),
             vec!["{bad".to_string()]
+        );
+    }
+
+    /// 無効な正規表現は変更なしと同じく観測を記録し履歴に追加すること
+    #[test]
+    fn record_outcome_invalid_regex_observes_and_adds_history() {
+        let state = Arc::new(crate::tray::state::test_app_state());
+        let snap = test_snapshot(vec![RefineMode::RegexReplace], true, false);
+        let outcome = Err(ClipboardProcessError::InvalidRegex);
+
+        assert!(!record_clipboard_outcome(
+            &state, &snap, &outcome, "text", None
+        ));
+
+        assert_eq!(
+            state.clipboard_session().history_texts(),
+            vec!["text".to_string()]
         );
     }
 
