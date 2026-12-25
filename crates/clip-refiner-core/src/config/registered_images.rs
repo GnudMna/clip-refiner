@@ -180,7 +180,7 @@ fn is_allowed_image_filename(filename: &str) -> bool {
     filename.ends_with(&format!(".{ENCRYPTED_IMAGE_EXT}"))
 }
 
-fn validate_rgba_buffer(width: u32, height: u32, rgba: &[u8]) -> Result<()> {
+pub(super) fn validate_rgba_buffer(width: u32, height: u32, rgba: &[u8]) -> Result<()> {
     if width == 0 || height == 0 {
         return Err(clips_err("登録画像のサイズが不正です"));
     }

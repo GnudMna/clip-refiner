@@ -37,6 +37,8 @@ pub use crate::ipc::{
     ClientError, OneshotIpcResponse, OneshotIpcServer, OneshotIpcStatus, OneshotProcessResult,
 };
 #[cfg(any(test, feature = "test-helpers"))]
+pub use crate::platform::capture_notifications;
+#[cfg(any(test, feature = "test-helpers"))]
 pub use crate::tray::worker::{ClipboardCommand, ClipboardWorkerHandle};
 pub use harness::ClipboardHarness;
 #[cfg(any(test, feature = "test-helpers"))]

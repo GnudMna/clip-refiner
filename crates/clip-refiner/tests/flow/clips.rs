@@ -1,11 +1,22 @@
 //! 登録クリップのワーカー経路統合テスト
 
-use clip_refiner::test_helpers::{ClipboardHarness, with_temp_config_dir};
+use std::sync::Arc;
+
+use clip_refiner::test_helpers::{ClipboardHarness, capture_notifications, with_temp_config_dir};
 use clip_refiner_core::RefineMode;
 
 // ======================================================================
 // テスト
 // ======================================================================
+
+/// 読み込み失敗の通知本文
+const LOAD_FAILURE_BODY: &str =
+    "登録クリップを読み込めないためコピーできませんでした。クリップボードは変更していません";
+
+/// 捕捉した通知の本文だけを取り出す
+fn bodies(notified: &[(String, String)]) -> Vec<&str> {
+    notified.iter().map(|(_, body)| body.as_str()).collect()
+}
 
 /// クリップボード内容を登録クリップとして保存できるようにすること
 #[test]
@@ -111,8 +122,58 @@ fn copy_registered_image_does_not_block_next_copy() {
 fn register_clip_skips_empty_clipboard() {
     let mut harness = ClipboardHarness::with_text("   ");
 
-    harness.register_clip_from_clipboard();
+    // 通知が無効 (既定) でも、登録できなかったことは通知する
+    let notified = capture_notifications(|| harness.register_clip_from_clipboard());
     assert_eq!(harness.registered_clip_count(), 0);
+    assert_eq!(
+        bodies(&notified),
+        ["クリップボードが空のため登録できません"]
+    );
+}
+
+/// 画像ファイルを読み込めない登録クリップは、通知してクリップボードを変更しないこと
+#[test]
+fn copy_unreadable_image_clip_keeps_clipboard() {
+    with_temp_config_dir(|| {
+        let mut harness =
+            ClipboardHarness::with_text("").with_source_image(1, 1, vec![1, 2, 3, 255]);
+        harness.register_clip_from_clipboard();
+        harness.with_config_mut(|c| c.clips[0].image_file = Some("missing.png".into()));
+        harness.reset_clipboard("unchanged");
+
+        let notified = capture_notifications(|| harness.copy_registered_clip(0));
+
+        assert_eq!(harness.clipboard_text(), "unchanged");
+        assert_eq!(bodies(&notified), [LOAD_FAILURE_BODY]);
+    });
+}
+
+/// 本文を復号できない登録クリップは、通知してクリップボードを変更しないこと
+#[test]
+fn copy_undecryptable_text_clip_notifies() {
+    with_temp_config_dir(|| {
+        let mut harness = ClipboardHarness::with_text("source");
+        harness.register_clip_from_clipboard();
+        harness.with_config_mut(|c| c.clips[0].text_ciphertext = Arc::default());
+        harness.reset_clipboard("unchanged");
+
+        let notified = capture_notifications(|| harness.copy_registered_clip(0));
+
+        assert_eq!(harness.clipboard_text(), "unchanged");
+        assert_eq!(bodies(&notified), [LOAD_FAILURE_BODY]);
+    });
+}
+
+/// 一覧に無い登録クリップのコピーは、一覧が更新されたことを通知すること
+#[test]
+fn copy_missing_clip_notifies_stale_list() {
+    let mut harness = ClipboardHarness::with_text("unchanged");
+
+    let notified = capture_notifications(|| harness.copy_registered_clip(0));
+
+    assert_eq!(harness.clipboard_text(), "unchanged");
+    assert_eq!(notified.len(), 1);
+    assert!(notified[0].1.contains("一覧が更新された"));
 }
 
 /// テンプレートの登録クリップはプレースホルダを展開してコピーすること

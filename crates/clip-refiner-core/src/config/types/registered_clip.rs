@@ -236,6 +236,9 @@ pub enum AddRegisteredClipError {
     /// 登録画像の形式または内容が不正
     #[error("登録画像の形式が不正です")]
     ImageInvalid,
+    /// 登録画像の暗号化保存に失敗
+    #[error("登録画像の保存に失敗しました")]
+    ImageSaveFailed,
     /// 本文の暗号化に失敗
     #[error("登録クリップの暗号化に失敗しました")]
     EncryptFailed,
@@ -257,6 +260,7 @@ impl AddRegisteredClipError {
             Self::LimitReached => "登録クリップの件数が上限に達しています",
             Self::ImageTooLarge => "登録画像のサイズが上限を超えています",
             Self::ImageInvalid => "登録画像の形式が不正です",
+            Self::ImageSaveFailed => "登録画像の保存に失敗しました",
             Self::EncryptFailed => "登録クリップの暗号化に失敗しました",
         }
     }

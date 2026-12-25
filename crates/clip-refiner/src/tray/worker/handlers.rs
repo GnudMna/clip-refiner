@@ -4,6 +4,7 @@ use std::sync::mpsc::Sender;
 
 use super::super::clipboard_monitor::ObservedClipboard;
 use super::super::dispatch;
+use super::super::features::STALE_CLIP_MESSAGE;
 use super::super::notify::{
     NotificationCategory, show_category_notification, show_image_process_notification,
     show_process_notification,
@@ -14,7 +15,7 @@ use crate::clip_template::{
     ClipTemplateContext, clip_template_uses_clipboard, clip_template_uses_counter,
     expand_clip_template,
 };
-use crate::config::{AddRegisteredClipError, ResolvedClip};
+use crate::config::ResolvedClip;
 use crate::ipc::OneshotProcessResult;
 use crate::refiner::{
     ClipboardProcessOutcome, HtmlClipboard, ImageClipboard, RefineContext, RefineMode,
@@ -22,8 +23,8 @@ use crate::refiner::{
 };
 use crate::security::{SecretString, secret_from};
 use crate::user_error::{
-    ClipboardWriteContext, UserNotification, registered_clip_register_failure,
-    registered_clip_template_failure, titles,
+    ClipboardWriteContext, UserNotification, registered_clip_load_failure,
+    registered_clip_register_failure, registered_clip_template_failure, titles,
 };
 
 // ======================================================================
@@ -340,10 +341,11 @@ fn copy_registered_clip_to_clipboard<C: ImageClipboard + TextClipboard>(
     state: &Arc<AppState>,
     index: usize,
 ) {
-    let (clip, template, counter) = state.with_config(|config| {
+    let (clip, exists, template, counter) = state.with_config(|config| {
         let entry = config.clips.get(index);
         (
             config.resolve_registered_clip(index),
+            entry.is_some(),
             entry.is_some_and(|entry| entry.template),
             entry.map_or(0, |entry| entry.counter),
         )
@@ -415,7 +417,11 @@ fn copy_registered_clip_to_clipboard<C: ImageClipboard + TextClipboard>(
                 );
             }
         }
-        None => {}
+        // 古い内容を貼り付けないよう、コピーできなかったことは常に知らせる
+        None if exists => registered_clip_load_failure().notify(),
+        None => {
+            UserNotification::static_message(titles::REGISTERED_CLIP, STALE_CLIP_MESSAGE).notify();
+        }
     }
 }
 
@@ -491,13 +497,7 @@ pub(super) fn register_clip_from_clipboard<C: TextClipboard + ImageClipboard>(
                 );
             }
             Err(err) => {
-                let notification = registered_clip_register_failure(err);
-                show_category_notification(
-                    state,
-                    NotificationCategory::RegisteredClip,
-                    notification.title(),
-                    notification.body(),
-                );
+                registered_clip_register_failure(err).notify();
                 refresh_settings_after_register(state);
             }
         }
@@ -529,22 +529,8 @@ pub(super) fn register_clip_from_clipboard<C: TextClipboard + ImageClipboard>(
                 "クリップボードの内容を登録しました",
             );
         }
-        Err(
-            err @ (AddRegisteredClipError::Empty
-            | AddRegisteredClipError::TooLarge
-            | AddRegisteredClipError::LimitReached
-            | AddRegisteredClipError::EncryptFailed),
-        ) => {
-            let notification = registered_clip_register_failure(err);
-            show_category_notification(
-                state,
-                NotificationCategory::RegisteredClip,
-                notification.title(),
-                notification.body(),
-            );
-            refresh_settings_after_register(state);
-        }
-        Err(AddRegisteredClipError::ImageTooLarge | AddRegisteredClipError::ImageInvalid) => {
+        Err(err) => {
+            registered_clip_register_failure(err).notify();
             refresh_settings_after_register(state);
         }
     }

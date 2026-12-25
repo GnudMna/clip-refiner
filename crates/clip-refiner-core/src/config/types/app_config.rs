@@ -12,6 +12,7 @@ use super::registered_clip::{
 };
 use super::selector_webview::{SelectorWebviewRetention, default_selector_webview_idle_minutes};
 use crate::consts;
+use crate::error::ConfigError;
 use crate::refiner::RefineMode;
 
 /// 設定ファイルに `version` が無い場合のデシリアライズ用デフォルト
@@ -266,7 +267,9 @@ impl AppConfig {
         let entry = self.clips.get(index)?;
         if let Some(ref image_file) = entry.image_file {
             let (width, height, rgba) =
-                super::super::registered_images::load_registered_image(image_file).ok()?;
+                super::super::registered_images::load_registered_image(image_file)
+                    .inspect_err(|err| tracing::error!("登録画像の読み込みに失敗: {err:?}"))
+                    .ok()?;
             Some(ResolvedClip::Image {
                 width,
                 height,
@@ -276,6 +279,7 @@ impl AppConfig {
             let text = super::super::registered_clips::decrypt_registered_clip_text(
                 &entry.text_ciphertext,
             )
+            .inspect_err(|err| tracing::error!("登録クリップ本文の読み込みに失敗: {err:?}"))
             .ok()?;
             Some(ResolvedClip::Text(text))
         }
@@ -352,17 +356,20 @@ impl AppConfig {
             return Err(AddRegisteredClipError::LimitReached);
         }
 
-        let image_file = super::super::registered_images::save_registered_image(
-            width, height, rgba,
-        )
-        .map_err(|err| {
+        // 画素の検証と保存を分け、書き込みや鍵の失敗を形式不正と扱わない
+        let classify = |err: ConfigError, otherwise: AddRegisteredClipError| {
             tracing::error!("登録画像の保存に失敗: {:?}", err);
             if err.to_string().contains("上限") {
                 AddRegisteredClipError::ImageTooLarge
             } else {
-                AddRegisteredClipError::ImageInvalid
+                otherwise
             }
-        })?;
+        };
+        super::super::registered_images::validate_rgba_buffer(width, height, rgba)
+            .map_err(|err| classify(err, AddRegisteredClipError::ImageInvalid))?;
+        let image_file =
+            super::super::registered_images::save_registered_image(width, height, rgba)
+                .map_err(|err| classify(err, AddRegisteredClipError::ImageSaveFailed))?;
 
         self.clips.push(RegisteredClip {
             label: String::new(),

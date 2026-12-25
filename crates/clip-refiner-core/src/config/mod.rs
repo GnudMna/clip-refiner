@@ -431,6 +431,30 @@ history_enabled = true
         });
     }
 
+    /// 画像の保存失敗は形式不正と区別し、登録を追加しないこと
+    ///
+    /// 保存先ディレクトリの位置にファイルを置いて書き込み失敗を再現する
+    #[test]
+    fn test_add_registered_image_reports_save_failure() {
+        crate::test_helpers::with_temp_config_dir(|| {
+            let dir = get_config_dir().expect("dir");
+            std::fs::create_dir_all(&dir).expect("create");
+            std::fs::write(dir.join("registered-images"), b"file").expect("write");
+            let mut config = AppConfig::default();
+
+            assert_eq!(
+                config.add_registered_image(1, 1, &[0, 0, 0, 255]),
+                Err(AddRegisteredClipError::ImageSaveFailed)
+            );
+            // 画素数が合わない場合は形式不正のまま
+            assert_eq!(
+                config.add_registered_image(2, 2, &[0; 4]),
+                Err(AddRegisteredClipError::ImageInvalid)
+            );
+            assert_eq!(config.clips.len(), 0);
+        });
+    }
+
     /// `set_registered_clip_template` がテキスト登録だけを切り替え、変化の有無を返すこと
     #[test]
     fn test_set_registered_clip_template() {
