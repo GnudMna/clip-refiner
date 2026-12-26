@@ -216,8 +216,28 @@ pub(crate) fn clipboard_html_to_markdown(html: &str) -> HtmlToMarkdownResult {
     convert_html(html)
 }
 
+/// タグを含まない HTML 断片の文字参照 (`&amp;` など) を元の文字へ戻す
+///
+/// 空白と改行は維持する
+///
+/// # Arguments
+/// * `html` - `contains_tag` が `false` の HTML 断片
+///
+/// # Returns
+/// * `Option<String>` - 復元した文字列。パースに失敗した場合は `None`
+pub(crate) fn decode_tagless_fragment(html: &str) -> Option<String> {
+    // `textarea` の中身は文字参照だけが解釈される。開始タグ直後の改行は捨てられるため 1 つ足す
+    // パーサは CR を LF に正規化するため、文字参照にして渡す
+    let html = html.replace('\r', "&#13;");
+    let tree = HtmlToMarkdown::new()
+        .html_to_tree(&format!("<textarea>\n{html}</textarea>"))
+        .ok()?;
+    let node = tree.root().find(|node| node.text().is_some())?;
+    node.text().map(|text| text.to_string())
+}
+
 /// `<名前` / `</名前` / `<!` を含むか判定する
-fn contains_tag(text: &str) -> bool {
+pub(crate) fn contains_tag(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.windows(2).enumerate().any(|(i, pair)| {
         if pair[0] != b'<' {
@@ -559,6 +579,20 @@ mod tests {
     fn converts_uppercase_html() {
         assert_eq!(html_to_markdown_text("<P><B>x</B></P>"), "**x**");
         assert_eq!(html_to_markdown_text("<!DOCTYPE html><P>x"), "x");
+    }
+
+    /// タグのない断片は、空白を維持して文字参照だけを戻すこと
+    #[test]
+    fn decodes_tagless_fragment() {
+        assert_eq!(
+            decode_tagless_fragment("\n  a &amp; b &lt;p&gt;\n\nc < d ").as_deref(),
+            Some("\n  a & b <p>\n\nc < d ")
+        );
+        // CRLF と単独の CR も変えないこと
+        assert_eq!(
+            decode_tagless_fragment("\r\na &amp;\r\nb\rc\r\n").as_deref(),
+            Some("\r\na &\r\nb\rc\r\n")
+        );
     }
 
     /// 入れ子が上限を超える HTML は変換しないようにすること

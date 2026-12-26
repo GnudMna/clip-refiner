@@ -56,7 +56,8 @@ pub fn url_decode(input: &str) -> Result<String, std::str::Utf8Error> {
 /// `?` から始まるクエリ文字列の計測用パラメータをすべて取り除く
 /// 対象は URL の `?` のみで、`What?utm_source=1` のような URL でない文字列は変更しない (`UrlWordScanner` を参照)
 /// クエリの終わりは、空白・日本語の句読点・対応する `(` のない `)`・`>` `<` `"` `'` `` ` `` のいずれかが現れた位置とし、末尾の句読点は含めない
-/// 非 ASCII 文字は、`?q=日本&...` のようにクエリの値として続く場合だけクエリに含め、`xを参照` のような URL 直後の文章は含めない
+/// ただし `it's` のように語の途中にある `'` は URL の一部とする。`'` で始まる URL では、それ以外の `'` を閉じ引用符とする
+/// 非 ASCII 文字は、`?q=日本&...` `?q=Rust入門book&...` のようにクエリの値として続く場合だけクエリに含め、`xを参照` のような URL 直後の文章は含めない
 /// 対象は `utm_` で始まるキーと、広告のクリックID (`fbclid` / `gclid` など)
 /// キーは大文字・小文字を区別しない
 /// 他のパラメータと、URL以外の文字列・改行・空白は維持される
@@ -75,7 +76,8 @@ pub fn remove_utm_params(input: &str) -> Cow<'_, str> {
 
     while let Some(offset) = input[search..].find('?') {
         let start = search + offset;
-        let (end, scanned) = query_end(input, start + 1);
+        words.advance(start);
+        let (end, scanned) = query_end(input, start + 1, words.quoted);
         if let Some(cleaned) = remove_utm_from_query(&input[start + 1..end])
             && words.is_url_like_before(start)
         {
@@ -138,6 +140,17 @@ fn is_url_boundary(c: char) -> bool {
     c.is_whitespace() || matches!(c, '>' | '<' | '"' | '\'' | '`') || is_wide_punctuation(c)
 }
 
+/// `index` の位置の文字が、英数字に挟まれた `'` (アポストロフィ) か判定する
+///
+/// URL を囲む引用符と区別するため、前後の両方が英数字の場合だけとする
+fn is_apostrophe(input: &str, index: usize) -> bool {
+    let bytes = input.as_bytes();
+    bytes[index] == b'\''
+        && index > 0
+        && bytes[index - 1].is_ascii_alphanumeric()
+        && bytes.get(index + 1).is_some_and(u8::is_ascii_alphanumeric)
+}
+
 /// `?` の直前までのテキストが URL の一部とみなせるかを、前から順に走査しながら判定する
 ///
 /// `?` ごとに単語の先頭まで遡ると、`?` が続く 1 単語で二乗の時間になるため、単語の状態を引き継ぐ
@@ -147,6 +160,8 @@ struct UrlWordScanner<'a> {
     pos: usize,
     /// 走査中の単語が `/` を含むかどうか
     has_slash: bool,
+    /// 走査中の単語が `'` の直後から始まるかどうか
+    quoted: bool,
     /// 単語のうち、最後の非 ASCII 文字より後ろの開始位置
     ///
     /// 日本語の文章に直接続く `www.` やホスト名も拾うため、この位置から判定する
@@ -162,6 +177,7 @@ impl<'a> UrlWordScanner<'a> {
             input,
             pos: 0,
             has_slash: false,
+            quoted: false,
             ascii_tail: 0,
             tail_has_question: false,
         }
@@ -191,9 +207,11 @@ impl<'a> UrlWordScanner<'a> {
     /// `end` の直前まで走査を進める
     fn advance(&mut self, end: usize) {
         for (offset, c) in self.input[self.pos..end].char_indices() {
-            let is_boundary = is_url_boundary(c);
+            let index = self.pos + offset;
+            let is_boundary = is_url_boundary(c) && !is_apostrophe(self.input, index);
             if is_boundary {
                 self.has_slash = false;
+                self.quoted = c == '\'';
             }
             if is_boundary || !c.is_ascii() {
                 self.ascii_tail = self.pos + offset + c.len_utf8();
@@ -237,12 +255,13 @@ fn is_bare_host(word: &str) -> bool {
 /// # Arguments
 /// * `input` - 対象のテキスト全体
 /// * `from` - `?` の直後の位置
+/// * `quoted` - URL が `'` で始まるかどうか
 ///
 /// # Returns
 /// * `(usize, usize)` - (終了位置 (排他。文末の句読点は含めない。`#` の手前の句読点は含める), 句読点のトリム前の終了位置)
-fn query_end(input: &str, from: usize) -> (usize, usize) {
+fn query_end(input: &str, from: usize, quoted: bool) -> (usize, usize) {
     let rest = &input[from..];
-    let len = query_len(rest);
+    let len = query_len(rest, quoted);
     if rest[len..].starts_with('#') {
         return (from + len, from + len);
     }
@@ -259,24 +278,48 @@ fn query_end(input: &str, from: usize) -> (usize, usize) {
 /// `#` より後ろを走査しないことで、`?a#` が続く入力で走査を繰り返して二乗の時間になるのを防ぐ
 /// `(` と対応する `)` は URL の一部とする。非 ASCII 文字の連続は、直前が `=` `&` などの区切り、
 /// または直後が `&` `#` `=` の場合だけ URL の一部とし、`xを参照` のような URL 直後の文章は含めない
-fn query_len(rest: &str) -> usize {
+/// `Rust入門book&` のように次の区切りまで語が続く場合も URL の一部とする
+/// 計測用パラメータは値ごと削除するため、区切りの後に `key=` が続く場合に限る
+/// `'` は、直後に英数字か `=` `%`、または `&key=` が続く場合だけ URL の一部とする
+/// `quoted` の場合は、閉じ引用符を含めないよう、英数字に挟まれた `'` だけを URL の一部とする
+fn query_len(rest: &str, quoted: bool) -> usize {
     let mut depth = 0usize;
     let mut prev: Option<char> = None;
     let mut chars = rest.char_indices().peekable();
+    // 走査中のパラメータの開始位置
+    let mut param_start = 0;
+    // この位置までは、値の続きと判定済み (非 ASCII 文字の連続ごとに先読みし直さない)
+    let mut value_end = 0;
     while let Some((index, c)) = chars.next() {
         match c {
             '(' => depth += 1,
             ')' if depth == 0 => return index,
             ')' => depth -= 1,
             '#' => return index,
+            '&' => param_start = index + 1,
+            '\'' if is_apostrophe(rest, index) => {}
+            '\'' if !quoted && continues_after_quote(&rest[index + 1..]) => {}
             _ if is_url_boundary(c) => return index,
             _ if !c.is_ascii() => {
                 let run_end = rest[index..]
                     .find(|ch: char| ch.is_ascii() || is_url_boundary(ch))
                     .map_or(rest.len(), |offset| index + offset);
                 let after = rest[run_end..].chars().next();
-                let continues = matches!(prev, Some('=' | '&' | '?' | '/' | ';'))
+                let mut continues = index < value_end
+                    || matches!(prev, Some('=' | '&' | '?' | '/' | ';'))
                     || matches!(after, Some('&' | '#' | '='));
+                if !continues && let Some(offset) = next_separator(&rest[run_end..]) {
+                    let separator = run_end + offset;
+                    let param = &rest[param_start..index];
+                    let param = param.strip_prefix("amp;").unwrap_or(param);
+                    // 計測用パラメータは値ごと削除するため、`Q&A` を含むような直後の文章は含めない
+                    if !is_tracking_param(param.split('=').next().unwrap_or(""))
+                        || starts_next_param(&rest[separator..])
+                    {
+                        value_end = separator;
+                        continues = true;
+                    }
+                }
                 if !continues {
                     return index;
                 }
@@ -291,6 +334,40 @@ fn query_len(rest: &str) -> usize {
         prev = Some(c);
     }
     rest.len()
+}
+
+/// 値の文字だけをたどって次の区切り (`&` `#`) に届く場合に、その位置を返す
+///
+/// `:` `/` や空白、句読点などが先に現れる場合は、URL の後ろの文章とみなして `None` を返す
+fn next_separator(rest: &str) -> Option<usize> {
+    let (index, c) = rest.char_indices().find(|&(index, c)| {
+        let is_value = c.is_ascii_alphanumeric()
+            || matches!(c, '-' | '_' | '.' | '~' | '%' | '+')
+            || (!c.is_ascii() && !is_url_boundary(c))
+            || is_apostrophe(rest, index);
+        !is_value
+    })?;
+    matches!(c, '&' | '#').then_some(index)
+}
+
+/// 区切り `&` `&amp;` の後に `key=` が続くか判定する
+fn starts_next_param(rest: &str) -> bool {
+    let Some(rest) = rest.strip_prefix('&') else {
+        return false;
+    };
+    let rest = rest.strip_prefix("amp;").unwrap_or(rest);
+    let key_len = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '%')))
+        .unwrap_or(rest.len());
+    key_len > 0 && rest[key_len..].starts_with('=')
+}
+
+/// `'` の後ろの文字列が、値の続きとみなせるか判定する
+///
+/// 手前の開き引用符を閉じる `'&&` などを含めないよう、`&` は `key=` が続く場合に限る
+fn continues_after_quote(rest: &str) -> bool {
+    rest.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '=' | '%'))
+        || starts_next_param(rest)
 }
 
 /// クエリパラメータのキーが計測用パラメータかを判定する (大文字・小文字を区別しない)
@@ -745,6 +822,82 @@ mod tests {
             remove_utm_params("詳細はwww.a.com?utm_source=xを参照"),
             "詳細はwww.a.comを参照"
         );
+    }
+
+    /// 値の途中に `'` や日本語があっても、後ろの計測用パラメータを除去すること
+    #[test]
+    fn test_remove_utm_params_apostrophe_and_mixed_script() {
+        for (input, expected) in [
+            (
+                "https://a.com/?q=it's&utm_source=x",
+                "https://a.com/?q=it's",
+            ),
+            (
+                "https://a.com/?q=Rust入門book&utm_source=x",
+                "https://a.com/?q=Rust入門book",
+            ),
+            (
+                "https://a.com/?q=Rust入門book第2版&amp;utm_source=x",
+                "https://a.com/?q=Rust入門book第2版",
+            ),
+            ("https://a.com/it's?utm_source=x", "https://a.com/it's"),
+            (
+                "https://a.com/?q=Rust入門it's&utm_source=x",
+                "https://a.com/?q=Rust入門it's",
+            ),
+            // 引用符で囲まれた URL は、閉じの `'` をクエリに含めない
+            (
+                "curl 'https://a.com/?utm_source=x'&",
+                "curl 'https://a.com/'&",
+            ),
+            (
+                "'https://a.com/?id=1&utm_source=x'=",
+                "'https://a.com/?id=1'=",
+            ),
+            (
+                "'https://a.com/?q=it's&utm_source=x'",
+                "'https://a.com/?q=it's'",
+            ),
+            // 開きの `'` が URL より手前にあっても、閉じの `'` は残す
+            (
+                "bash -c 'curl https://a.com/?utm_source=x'&& echo ok",
+                "bash -c 'curl https://a.com/'&& echo ok",
+            ),
+            (
+                "sh -c 'wget https://a.com/?id=1&utm_source=x'&",
+                "sh -c 'wget https://a.com/?id=1'&",
+            ),
+            // `'` の後に `&key=` が続く場合は値の一部とする
+            (
+                "https://a.com/?q=students'&amp;utm_source=x",
+                "https://a.com/?q=students'",
+            ),
+            ("'example.com?utm_source=x'を参照", "'example.com'を参照"),
+            // 計測用パラメータの値も、後ろに `key=` が続けば値全体を削除する
+            (
+                "https://a.com/?utm_campaign=a春b&amp;id=1",
+                "https://a.com/?id=1",
+            ),
+            // 計測用パラメータの直後の文章は、後ろに `&` があっても含めない
+            (
+                "https://a.com/?utm_source=xを参照してQ&A",
+                "https://a.com/を参照してQ&A",
+            ),
+        ] {
+            assert_eq!(remove_utm_params(input), expected, "{input}");
+        }
+    }
+
+    /// 日本語と英数字が交互に長く続く値でも短時間で終わること
+    #[test]
+    fn test_remove_utm_params_many_mixed_script_runs() {
+        let value = "aあ".repeat(100_000);
+        let start = std::time::Instant::now();
+        assert_eq!(
+            remove_utm_params(&format!("https://e.com/?q={value}&utm_source=x")),
+            format!("https://e.com/?q={value}")
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 
     /// 末尾の句読点をクエリの値に含めず維持すること

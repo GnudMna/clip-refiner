@@ -7,6 +7,7 @@ use super::mode::RefineMode;
 use super::parse_failure::ParseFailure;
 use super::pipeline::{apply_text_pipeline, split_pipeline};
 use super::text_clipboard::{ClipboardIoError, HtmlClipboard, ImageClipboard, TextClipboard};
+use super::transform::html::{contains_tag, decode_tagless_fragment};
 use super::transform::markdown::markdown_to_rich_text_html;
 use crate::consts::{
     MAX_BASE64_IMAGE_DIMENSION, MAX_BASE64_IMAGE_PIXELS, MAX_CLIPBOARD_TEXT_BYTES,
@@ -355,7 +356,7 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
         return Err(ClipboardProcessError::NoText);
     }
 
-    let (text_modes, image_tail) = split_pipeline(pipeline);
+    let (all_text_modes, image_tail) = split_pipeline(pipeline);
 
     // 最終的に画像で置き換わるため、前段のテキストは書き戻さない
     // 先に書くと `EmptyClipboard` で Excel の描画ビットマップが消え、画像を読めなくなる
@@ -363,23 +364,33 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
         return process_image_clipboard(clipboard, image_mode, ctx);
     }
 
+    let mut text_modes = all_text_modes.as_slice();
     let Some(&first_mode) = text_modes.first() else {
         return Err(ClipboardProcessError::NoText);
     };
 
-    let html_source = if first_mode.reads_html() {
+    let mut html_source = if first_mode.reads_html() {
         read_html_source(clipboard)
     } else {
         None
     };
+    let text_result = clipboard.get_text();
+    // タグのない断片は `&amp;` などがエスケープされたままになるため、テキストか文字参照を戻した断片を使う
+    // どちらも変換済みの内容にあたるため、HTML としての変換は行わない
+    if let Some(html) = html_source.as_deref().filter(|html| !contains_tag(html)) {
+        html_source = match &text_result {
+            Ok(text) if !text.is_empty() => None,
+            _ => decode_tagless_fragment(html),
+        };
+        text_modes = &text_modes[1..];
+    }
     // 断片は文字から始まることがあるため、テキストとは別の基準で HTML と判定させる
     let _html_scope = ctx.clipboard_html_scope(html_source.as_deref());
-    let text_result = clipboard.get_text();
 
     // テキストが無く画像だけがあるときは、画像を Base64 テキストへ変換する
     if html_source.is_none()
         && text_result.as_ref().map_or(true, String::is_empty)
-        && let Some(outcome) = write_image_as_base64(clipboard, &text_modes, ctx)?
+        && let Some(outcome) = write_image_as_base64(clipboard, text_modes, ctx)?
     {
         return Ok(outcome);
     }
@@ -393,7 +404,7 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
     let source = html_source.as_deref().unwrap_or(&text);
 
     // Base64 デコードの結果が画像なら、テキストではなく画像として書き込む
-    if let Some(outcome) = write_base64_image(clipboard, source, &text_modes, ctx)? {
+    if let Some(outcome) = write_base64_image(clipboard, source, text_modes, ctx)? {
         return Ok(outcome);
     }
 
@@ -401,9 +412,9 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
         .last()
         .is_some_and(|mode| mode.produces_rich_text())
     {
-        write_rich_text(clipboard, source, &text_modes, ctx)?
+        write_rich_text(clipboard, source, text_modes, ctx)?
     } else {
-        match apply_pipeline_to_text(source, &text_modes, ctx)? {
+        match apply_pipeline_to_text(source, text_modes, ctx)? {
             // HTML 入力の変換結果が既存のテキストと同じなら書き戻さない
             ClipboardProcessOutcome::Processed(result) if result == text => {
                 ClipboardProcessOutcome::Unchanged

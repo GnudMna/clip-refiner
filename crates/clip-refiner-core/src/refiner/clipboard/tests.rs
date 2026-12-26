@@ -381,6 +381,43 @@ fn html_to_markdown_ignores_clipboard_html_without_tags() {
     assert_eq!(cb.text(), code);
 }
 
+/// タグを含まない `CF_HTML` の断片は、後段へエスケープされていないテキストを渡すこと
+///
+/// テキストがタグの形でも、HTML としては変換しない
+#[test]
+fn html_to_markdown_passes_text_for_fragment_without_tags() {
+    for (text, expected) in [(" A & B ", "A & B"), (" <p>x</p> ", "<p>x</p>")] {
+        let fragment = text.replace('&', "&amp;").replace('<', "&lt;");
+        let mut cb = InMemoryTextClipboard::with_text(text).with_html(fragment);
+
+        assert_eq!(
+            process_clipboard_pipeline_io(
+                &mut cb,
+                &[RefineMode::HtmlToMarkdown, RefineMode::Trim],
+                &empty_ctx(),
+            ),
+            Ok(ClipboardProcessOutcome::Processed(expected.to_string()))
+        );
+        assert_eq!(cb.text(), expected);
+    }
+}
+
+/// テキストがなくタグを含まない `CF_HTML` の断片は、文字参照を戻して後段へ渡すこと
+#[test]
+fn html_to_markdown_decodes_fragment_without_tags_and_text() {
+    let mut cb = InMemoryTextClipboard::with_text("").with_html(" A &amp; B ");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(
+            &mut cb,
+            &[RefineMode::HtmlToMarkdown, RefineMode::Trim],
+            &empty_ctx(),
+        ),
+        Ok(ClipboardProcessOutcome::Processed("A & B".to_string()))
+    );
+    assert_eq!(cb.text(), "A & B");
+}
+
 /// 変換結果が空の場合は、読み取ったままの断片を後段へ渡すようにすること
 #[test]
 fn html_to_markdown_passes_original_fragment_when_result_is_empty() {

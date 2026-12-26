@@ -7,7 +7,7 @@ use std::path::Path;
 /// パスからベースネーム(ファイル名またはディレクトリ名)を抽出する
 ///
 /// 複数行の入力に対応しており、各行をパスとして処理する
-/// 引用符で囲まれたパスも解析可能
+/// 引用符で囲まれたパスも解析可能で、1 行に並ぶ場合はそれぞれから抽出する
 ///
 /// # Arguments
 /// * `text` - パスを含む文字列(複数行可)
@@ -15,7 +15,9 @@ use std::path::Path;
 /// # Returns
 /// * `Cow<'_, str>` - ベースネームが抽出されたテキスト。変更がない行はそのまま維持される
 pub fn extract_basename(text: &str) -> Cow<'_, str> {
-    super::utils::process_lines(text, |line| extract_single_basename(line).map(Cow::Owned))
+    super::utils::process_lines(text, |line| {
+        extract_line_basenames(line, str::to_owned).map(Cow::Owned)
+    })
 }
 
 /// パスからベースネームを抽出し、ダブルクォーテーションで囲んで返す
@@ -29,7 +31,7 @@ pub fn extract_basename(text: &str) -> Cow<'_, str> {
 /// * `Cow<'_, str>` - ベースネームが抽出(引用符付き)されたテキスト
 pub fn extract_basename_quoted(text: &str) -> Cow<'_, str> {
     super::utils::process_lines(text, |line| {
-        extract_single_basename(line).map(|basename| Cow::Owned(format!("\"{basename}\"")))
+        extract_line_basenames(line, |name| format!("\"{name}\"")).map(Cow::Owned)
     })
 }
 
@@ -39,6 +41,7 @@ pub fn extract_basename_quoted(text: &str) -> Cow<'_, str> {
 /// 行の前後にあるダブルクォーテーションを削除する
 ///
 /// 入力がパスらしい形式であり、かつ引用符で囲まれている場合にのみ削除を行う
+/// 1 行に `"C:\a" "C:\b"` のように並ぶ場合は、それぞれの囲みを削除する
 /// 複数行の入力に対応している
 ///
 /// # Arguments
@@ -48,17 +51,10 @@ pub fn extract_basename_quoted(text: &str) -> Cow<'_, str> {
 /// * `Cow<'_, str>` - 引用符が削除されたテキスト
 pub fn remove_path_quotes(text: &str) -> Cow<'_, str> {
     super::utils::process_lines(text, |line| {
-        let trimmed = line.trim();
-        if trimmed.starts_with('"') && trimmed.ends_with('"') {
-            let path_str = trimmed
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .unwrap_or(trimmed);
-            if is_path_like_raw(path_str) {
-                return Some(Cow::Owned(with_surrounding_whitespace(line, path_str)));
-            }
-        }
-        None
+        map_quoted_list(line.trim(), |inner| {
+            is_path_like_raw(inner).then(|| inner.to_owned())
+        })
+        .map(|body| Cow::Owned(with_surrounding_whitespace(line, &body)))
     })
 }
 
@@ -220,31 +216,63 @@ fn is_code_comment(text: &str) -> bool {
         })
 }
 
-/// 1つの行からベースネームを抽出する
+/// 空白で区切られた引用符付き文字列の並びを、要素ごとに置き換える
+///
+/// 置き換えない要素は囲みごと維持し、要素間の空白も維持する
+///
+/// # Arguments
+/// * `body` - 前後の空白を除いた 1 行
+/// * `replace` - 囲みを除いた内容を受け取り、置き換える場合は置き換え後の文字列を返す関数
+///
+/// # Returns
+/// * `Option<String>` - 1 要素でも置き換えた場合は置き換え後の文字列。引用符付き文字列の並びでない場合や、置き換えがない場合は `None`
+fn map_quoted_list(body: &str, replace: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut output = String::with_capacity(body.len());
+    let mut replaced = false;
+    let mut rest = body;
+    loop {
+        let (inner, after) = rest.strip_prefix('"')?.split_once('"')?;
+        if let Some(value) = replace(inner) {
+            output.push_str(&value);
+            replaced = true;
+        } else {
+            output.push_str(&rest[..inner.len() + 2]);
+        }
+        if after.is_empty() {
+            return replaced.then_some(output);
+        }
+        rest = after.trim_start();
+        let separator = &after[..after.len() - rest.len()];
+        if separator.is_empty() {
+            return None;
+        }
+        output.push_str(separator);
+    }
+}
+
+/// 1 行からベースネームを抽出する
 ///
 /// # Arguments
 /// * `line` - 処理対象の1行
+/// * `format` - 抽出したベースネームを出力の形にする関数
 ///
 /// # Returns
-/// * `Option<String>` - ベースネームが抽出できた場合は `Some(ベースネーム)`、パスでない場合や抽出できない場合は `None`
-fn extract_single_basename(line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    let path_str = if trimmed.starts_with('"') && trimmed.ends_with('"') {
-        trimmed
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .unwrap_or(trimmed)
-    } else {
-        trimmed
+/// * `Option<String>` - 抽出できた場合は置き換え後の行、パスがない場合は `None`
+fn extract_line_basenames(line: &str, format: impl Fn(&str) -> String) -> Option<String> {
+    let basename = |path: &str| {
+        if !is_path_like_raw(path) {
+            return None;
+        }
+        Path::new(path)
+            .file_name()
+            .map(|name| format(&name.to_string_lossy()))
     };
-
-    if !is_path_like_raw(path_str) {
-        return None;
+    let trimmed = line.trim();
+    if trimmed.starts_with('"') {
+        map_quoted_list(trimmed, basename)
+    } else {
+        basename(trimmed)
     }
-
-    Path::new(path_str)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
 }
 
 // ======================================================================
@@ -276,6 +304,40 @@ mod tests {
         let input = "\"C:\\foo\\bar.txt\"\n\"Not a path\"\nD:\\data";
         let expected = "C:\\foo\\bar.txt\n\"Not a path\"\nD:\\data";
         assert_eq!(remove_path_quotes(input), expected);
+    }
+
+    /// 1 行に並ぶ引用符付きパスは、それぞれの引用符を削除すること
+    #[test]
+    fn test_remove_path_quotes_multiple_in_line() {
+        assert_eq!(
+            remove_path_quotes("  \"C:\\a\" \"C:\\b c\"\t\"/tmp/x\" \r\n"),
+            "  C:\\a C:\\b c\t/tmp/x \r\n"
+        );
+        // パスでない要素は囲みを残す
+        assert_eq!(remove_path_quotes("\"C:\\a\" \"memo\""), "C:\\a \"memo\"");
+        // 引用符付き文字列の並びでない行は変更しない
+        for input in [
+            "\"C:\\a\" and \"C:\\b\"",
+            "\"C:\\a\"\"C:\\b\"",
+            "\"C:\\a\" \"C:\\b",
+        ] {
+            assert!(
+                matches!(remove_path_quotes(input), Cow::Borrowed(_)),
+                "{input}"
+            );
+        }
+    }
+
+    /// 1 行に並ぶ引用符付きパスは、それぞれのベースネームを抽出すること
+    #[test]
+    fn test_extract_basename_multiple_in_line() {
+        let input = "\"C:\\x\\a.txt\" \"/tmp/b\" \"memo\"";
+        assert_eq!(extract_basename(input), "a.txt b \"memo\"");
+        assert_eq!(extract_basename_quoted(input), "\"a.txt\" \"b\" \"memo\"");
+        assert!(matches!(
+            extract_basename("\"C:\\a\" and \"C:\\b\""),
+            Cow::Borrowed(_)
+        ));
     }
 
     /// パスへの引用符付与できるようにすること
