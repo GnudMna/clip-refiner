@@ -12,7 +12,8 @@ use crate::security::is_within_parser_limit;
 /// `Markdown` を `HTML` へ変換する
 ///
 /// 入力されたMarkdownテキストを解析し、HTML形式の文字列に変換する
-/// テーブル、脚注、取り消し線、タスクリスト、スマートパンクチュエーションなどの拡張機能をサポートしている
+/// テーブル、脚注、取り消し線、タスクリストの拡張機能をサポートしている
+/// `--dry-run` や `"` などの記号は置き換えない (スマートパンクチュエーションは無効)
 ///
 /// # Arguments
 /// * `text` - 変換対象のMarkdownテキスト
@@ -30,7 +31,6 @@ pub fn markdown_to_html(text: &str) -> Cow<'_, str> {
     options.insert(Options::ENABLE_FOOTNOTES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
-    options.insert(Options::ENABLE_SMART_PUNCTUATION);
 
     let parser = Parser::new_ext(text, options);
     let mut html_output = String::new();

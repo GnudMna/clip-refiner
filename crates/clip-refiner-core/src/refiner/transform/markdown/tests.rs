@@ -23,6 +23,13 @@ fn test_markdown_to_html_strikethrough() {
     assert!(output.contains("<del>strike</del>"));
 }
 
+/// `--` や引用符などの記号を置き換えないこと
+#[test]
+fn test_markdown_to_html_keeps_ascii_punctuation() {
+    let input = r#"--dry-run --- "a" 'b' ..."#;
+    assert_eq!(markdown_to_html(input), format!("<p>{input}</p>"));
+}
+
 /// テーブル (`ENABLE_TABLES`) を変換できるようにすること
 #[test]
 fn test_markdown_to_html_table() {
