@@ -29,7 +29,8 @@ use super::snapshot::SettingsSnapshot;
 use crate::consts;
 use crate::tray::menu::create_window_icon;
 use crate::tray::selector::{
-    WebSelectorWindow, WebViewWindowOptions, json_parse_call_script, settings_load_script,
+    WebSelectorWindow, WebViewWindowOptions, json_parse_call_script, request_clip_thumbnails,
+    settings_load_script,
 };
 use crate::tray::state::{AppEvent, AppState, ClipRef};
 use crate::user_error::titles;
@@ -466,6 +467,8 @@ pub(crate) fn open_settings_window(
     settings: &SettingsWindow,
 ) {
     let snapshot = state.with_config(SettingsSnapshot::from_config);
+    // 未作成のサムネイルは別スレッドで作り、完了後に一覧を更新する
+    request_clip_thumbnails(state);
     if settings.is_visible() {
         settings.load_snapshot(&snapshot.to_json());
         settings.focus();

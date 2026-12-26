@@ -62,7 +62,7 @@ pub(crate) fn clip_selector_json(config: &AppConfig) -> String {
 /// 登録クリップセレクター向けの一覧を JSON 値として生成する
 ///
 /// テキスト件はキャッシュ済み `preview` のみを使い、本文は復号しない
-/// 画像件のサムネイルはファイル名 (内容ハッシュ) をキーにキャッシュし、同じ画像は再度復号・縮小しない
+/// 画像件のサムネイルは作成済みのものだけを含め、ここでは復号・縮小しない
 ///
 /// # Arguments
 /// * `config` - 変換元の設定
@@ -85,7 +85,7 @@ pub(crate) fn clip_selector_value(config: &AppConfig) -> serde_json::Value {
             .clips
             .iter()
             .enumerate()
-            .map(|(index, clip)| clip_selector_item(config, index, clip))
+            .map(|(index, clip)| clip_selector_item(index, clip))
             .collect(),
     )
 }
@@ -119,7 +119,7 @@ pub(crate) fn clip_hover_text(text: &str) -> Option<String> {
 /// 登録画像 1 枚分のセレクター一覧用プレビュー
 ///
 /// サイズ上限を超えて作れなかったものは `None` のまま保持する。ホバー用の大きいプレビューは
-/// 一覧に含めず、ホバー時に `clip_image_hover_preview` で作る
+/// 一覧に含めず、ホバー時に `generate_hover_preview` で作る
 #[derive(Clone)]
 struct ImagePreviews {
     thumbnail: Option<String>,
@@ -156,11 +156,7 @@ static PREVIEW_CACHE: LazyLock<Mutex<PreviewCache>> = LazyLock::new(Mutex::defau
 // ======================================================================
 
 /// 登録クリップ1件をセレクター向け JSON オブジェクトへ変換する
-fn clip_selector_item(
-    config: &AppConfig,
-    index: usize,
-    clip: &RegisteredClip,
-) -> serde_json::Value {
+fn clip_selector_item(index: usize, clip: &RegisteredClip) -> serde_json::Value {
     let preview = if clip.is_image() {
         clip.label.as_str()
     } else {
@@ -177,7 +173,7 @@ fn clip_selector_item(
     });
 
     if let Some(file) = clip.image_file.as_deref()
-        && let Some(thumbnail) = image_previews(config, index, file).and_then(|p| p.thumbnail)
+        && let Some(thumbnail) = cached_previews(file).and_then(|p| p.thumbnail)
     {
         value["thumbnail"] = serde_json::Value::String(thumbnail);
     }
@@ -185,20 +181,50 @@ fn clip_selector_item(
     value
 }
 
-/// 登録画像のプレビューをキャッシュから取得し、無ければ復号・縮小して登録する
-///
-/// 復号や PNG デコードに失敗した場合はキャッシュせず `None` を返す
-fn image_previews(config: &AppConfig, index: usize, file: &str) -> Option<ImagePreviews> {
-    if let Some(cached) = PREVIEW_CACHE
+/// 作成済みのプレビューをキャッシュから取得する
+fn cached_previews(file: &str) -> Option<ImagePreviews> {
+    PREVIEW_CACHE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(file)
-    {
-        return Some(cached);
-    }
+}
 
-    // 復号と縮小は重いため、ロックを手放してから行う
-    let image = registered_image(config, index)?;
+/// サムネイルが未作成の登録画像を返す
+///
+/// # Arguments
+/// * `config` - 参照する設定
+///
+/// # Returns
+/// * `Vec<RegisteredClip>` - 設定をロックせずに `generate_thumbnail` へ渡せる登録画像の写し
+pub(crate) fn clips_without_thumbnail(config: &AppConfig) -> Vec<RegisteredClip> {
+    config
+        .clips
+        .iter()
+        .filter(|clip| {
+            clip.image_file
+                .as_deref()
+                .is_some_and(|file| cached_previews(file).is_none())
+        })
+        .cloned()
+        .collect()
+}
+
+/// 登録画像を復号・縮小し、サムネイルをキャッシュへ登録する
+///
+/// 画像の大きさに応じて時間がかかるため、UI スレッドと設定のロック中では呼ばない
+///
+/// # Arguments
+/// * `clip` - 対象の登録画像
+///
+/// # Returns
+/// * `bool` - キャッシュへ登録した場合は `true`。復号できない場合はキャッシュせず `false`
+pub(crate) fn generate_thumbnail(clip: &RegisteredClip) -> bool {
+    let Some(file) = clip.image_file.as_deref() else {
+        return false;
+    };
+    let Some(image) = registered_image(clip) else {
+        return false;
+    };
     let previews = ImagePreviews {
         thumbnail: encode_image_preview_data_url(
             &image,
@@ -209,8 +235,8 @@ fn image_previews(config: &AppConfig, index: usize, file: &str) -> Option<ImageP
     PREVIEW_CACHE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(file.to_string(), previews.clone());
-    Some(previews)
+        .insert(file.to_string(), previews);
+    true
 }
 
 /// ホバー表示用プレビューのキャッシュ項目 (画像ファイル名と、作れなかった場合は `None` のプレビュー)
@@ -222,26 +248,60 @@ type HoverPreviewEntry = (String, Option<String>);
 static HOVER_PREVIEW_CACHE: LazyLock<Mutex<Option<HoverPreviewEntry>>> =
     LazyLock::new(Mutex::default);
 
-/// 登録画像のホバー表示用プレビューを返す
-///
-/// 一覧には含めず、ホバーされたときだけ作る。直近 1 件分だけキャッシュする
+/// 作成済みのホバー表示用プレビューを返す
 ///
 /// # Arguments
-/// * `config` - 参照する設定
-/// * `index` - 登録クリップのインデックス
+/// * `file` - 登録画像のファイル名
 ///
 /// # Returns
-/// * `Option<String>` - JPEG Data URL。画像でない・復号できない・サイズ上限を超える場合は `None`
-pub(crate) fn clip_image_hover_preview(config: &AppConfig, index: usize) -> Option<String> {
-    let file = config.clips.get(index)?.image_file.as_deref()?;
+/// * `Option<String>` - JPEG Data URL。直近に作った画像でない・サイズ上限を超えて作れなかった場合は `None`
+pub(crate) fn cached_clip_hover_preview(file: &str) -> Option<String> {
+    HOVER_PREVIEW_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .filter(|(cached_file, _)| cached_file == file)
+        .and_then(|(_, preview)| preview.clone())
+}
+
+/// ホバー表示用プレビューの作成が済んでいるかを返す (作れなかった画像も済みとする)
+///
+/// # Arguments
+/// * `file` - 登録画像のファイル名
+///
+/// # Returns
+/// * `bool` - 直近に作成した画像の場合は `true`
+pub(crate) fn has_clip_hover_preview(file: &str) -> bool {
+    HOVER_PREVIEW_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|(cached_file, _)| cached_file == file)
+}
+
+/// 登録画像のホバー表示用プレビューを作り、直近 1 件のキャッシュへ登録する
+///
+/// 一覧には含めず、ホバーされたときだけ作る。画像の大きさに応じて時間がかかるため、
+/// UI スレッドと設定のロック中では呼ばない
+///
+/// # Arguments
+/// * `clip` - 対象の登録画像
+///
+/// # Returns
+/// * `bool` - 表示できるプレビューがある場合は `true`
+pub(crate) fn generate_hover_preview(clip: &RegisteredClip) -> bool {
+    let Some(file) = clip.image_file.as_deref() else {
+        return false;
+    };
     cached_hover_preview(&HOVER_PREVIEW_CACHE, file, || {
-        let image = registered_image(config, index)?;
+        let image = registered_image(clip)?;
         Some(encode_image_preview_data_url(
             &image,
             consts::SELECTOR_IMAGE_HOVER_PREVIEW_MAX_DIMENSION,
             consts::MAX_SELECTOR_IMAGE_HOVER_PREVIEW_BYTES,
         ))
     })
+    .is_some()
 }
 
 /// 直近 1 件のキャッシュからホバー表示用プレビューを返し、別の画像なら作って入れ替える
@@ -274,13 +334,13 @@ fn cached_hover_preview(
     preview
 }
 
-/// 指定インデックスの登録画像を表示用画像へ変換する
-fn registered_image(config: &AppConfig, index: usize) -> Option<DynamicImage> {
+/// 登録画像を表示用画像へ変換する
+fn registered_image(clip: &RegisteredClip) -> Option<DynamicImage> {
     let ResolvedClip::Image {
         width,
         height,
         rgba,
-    } = config.resolve_registered_clip(index)?
+    } = clip.resolve()?
     else {
         return None;
     };

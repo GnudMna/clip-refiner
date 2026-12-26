@@ -14,7 +14,7 @@ use super::super::menu::TrayMenu;
 use super::super::ocr::OcrCaptureWindow;
 use super::super::selector::{
     ClipSelectorWindow, QuickSelectorWindow, clip_selector_json, hide_with_retention,
-    quick_selector_current_mode, quick_selector_json,
+    quick_selector_current_mode, quick_selector_json, request_clip_thumbnails,
 };
 use super::super::state::{AppState, SettingsEvent};
 use super::super::worker::{ClipboardCommand, ClipboardWorkerHandle};
@@ -166,6 +166,7 @@ impl HotkeyHandler {
             };
             let clips_json = ctx.state.with_config(clip_selector_json);
             clip_selector.show(event_loop, &clips_json);
+            request_clip_thumbnails(ctx.state);
         }
     }
 

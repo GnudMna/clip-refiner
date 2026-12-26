@@ -32,6 +32,18 @@ const ClipSelectorLogic = (function () {
     }
 
     /**
+     * 2 つの一覧の違いが画像のプレビューだけかどうか (違いがない場合も含む)
+     */
+    function differsOnlyInImages(previous: ClipSelectorItem[], next: ClipSelectorItem[]): boolean {
+        const content = (item: ClipSelectorItem | undefined): string =>
+            JSON.stringify({ ...item, thumbnail: undefined, hover_preview: undefined });
+        return (
+            previous.length === next.length &&
+            previous.every((item, index) => content(item) === content(next[index]))
+        );
+    }
+
+    /**
      * 検索クエリにクリップが一致するかどうか
      *
      * @param query - 正規化済みクエリ
@@ -401,6 +413,7 @@ const ClipSelectorLogic = (function () {
         needsImagePreview,
         imagePreviewToShow,
         keepOnlyImagePreview,
+        differsOnlyInImages,
         resolveTemplateToggle,
         counterResetMessage,
         resolveCounterReset,

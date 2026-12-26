@@ -48,7 +48,8 @@ clip-refiner-core = { path = "crates/clip-refiner-core" }
 | 設定 | `get_config_dir`, `is_portable_mode`, `open_config_file`, `disk_config_modified_time`, `disk_config_content_fingerprint` (`ConfigFileFingerprint`) | 設定ディレクトリ・ファイル操作。内容指紋は外部編集検知用。feature `config` |
 | 設定 | `format_hotkey_fixes_message`, `HotkeyFix`, `HotkeyFixKind` | ホットキーの不正・重複補正の内容と、それを UI 向け文言にする関数。feature `config` |
 | 設定 | `FavoriteToggleResult`, `FavoriteMoveDirection` | お気に入り変換モードの切り替え結果 (追加・削除・上限) と、お気に入り・登録クリップの並べ替えの方向。feature `config` |
-| 設定 | `ResolvedClip` | コピー用に復号した登録クリップ (テキストまたは RGBA 画像。`AppConfig::resolve_registered_clip`)。feature `config` |
+| 設定 | `ResolvedClip` | コピー用に復号した登録クリップ (テキストまたは RGBA 画像。`AppConfig::resolve_registered_clip` / `RegisteredClip::resolve`)。feature `config` |
+| 設定 | `PreparedRegisteredImage` | 保存済みで未追加の登録画像。設定をロックせずに PNG 変換を済ませ、`AppConfig::add_prepared_registered_image` で追加する。feature `config` |
 | 設定 | `RefineContext::from_config` (feature `config`), `RefineContext::with_regex` | 加工時コンテキスト構築 |
 | テンプレート | `expand_clip_template`, `ClipTemplateContext`, `ClipTemplateError`, `clip_template_uses_clipboard`, `clip_template_uses_counter` | 登録クリップのテンプレート展開 (`{date}` / `{clipboard}` / `{counter}` など) と、使うプレースホルダの判定。feature 不要 |
 | ホットキー | `parse_hotkey_binding`, `parse_hotkey_or_default`, `parse_hotkey_or_default_labeled`, `ParsedHotkey`, `HotkeyModifiers`, `HotkeyKey` | `Alt+Shift+S` 形式の文字列の解釈。feature 不要 |

@@ -55,8 +55,9 @@ pub use registered_clips::RegisteredClipsSaveOutcome;
 #[cfg(feature = "config")]
 pub use types::{
     AddRegisteredClipError, AppConfig, FavoriteMoveDirection, FavoriteToggleResult, HotkeyFix,
-    HotkeyFixKind, HotkeySettings, MonitorMode, NotificationSettings, RegisteredClip, ResolvedClip,
-    SelectorWebviewRetention, UpdateRegisteredClipError, format_hotkey_fixes_message,
+    HotkeyFixKind, HotkeySettings, MonitorMode, NotificationSettings, PreparedRegisteredImage,
+    RegisteredClip, ResolvedClip, SelectorWebviewRetention, UpdateRegisteredClipError,
+    format_hotkey_fixes_message,
 };
 #[cfg(feature = "config")]
 pub use unknown_keys::format_unknown_config_keys_message;
@@ -471,6 +472,41 @@ history_enabled = true
                 Err(AddRegisteredClipError::ImageInvalid)
             );
             assert_eq!(config.clips.len(), 0);
+        });
+    }
+
+    /// 保存済みの登録画像は追加時に寸法のラベルを持ち、追加せず破棄した場合はファイルを残さないこと
+    #[test]
+    fn test_prepared_registered_image_cleans_up_unused_file() {
+        use super::{AddRegisteredClipError, PreparedRegisteredImage};
+
+        crate::test_helpers::with_temp_config_dir(|| {
+            let dir = get_config_dir().expect("dir").join("registered-images");
+            let file_count = || std::fs::read_dir(&dir).expect("read_dir").count();
+            let prepare = || PreparedRegisteredImage::save(1, 1, &[0, 0, 0, 255]).expect("save");
+            let mut config = AppConfig::default();
+
+            // 追加せず破棄した場合
+            drop(prepare());
+            assert_eq!(file_count(), 0);
+
+            // 追加した場合はファイルを残す
+            config
+                .add_prepared_registered_image(prepare())
+                .expect("add");
+            assert_eq!(config.clips[0].label, "[画像] 1×1");
+            assert_eq!(file_count(), 1);
+
+            // 保存後に件数上限へ達していた場合
+            let prepared = prepare();
+            while config.clips.len() < consts::MAX_REGISTERED_CLIPS {
+                config.add_registered_clip("x").expect("add");
+            }
+            assert_eq!(
+                config.add_prepared_registered_image(prepared),
+                Err(AddRegisteredClipError::LimitReached)
+            );
+            assert_eq!(file_count(), 1);
         });
     }
 

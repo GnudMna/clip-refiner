@@ -11,7 +11,7 @@ use crate::config::{
     format_unknown_config_keys_message, format_unsupported_config_version_message,
 };
 use crate::platform;
-use crate::tray::selector::{ClipSelectorWindow, clip_selector_json};
+use crate::tray::selector::{ClipSelectorWindow, clip_selector_json, request_clip_thumbnails};
 use crate::user_error::{UserNotification, titles};
 
 // ======================================================================
@@ -138,10 +138,7 @@ pub fn apply_config_reload(
         bump_monitor_generation(state);
     }
 
-    if clip_selector.is_visible() {
-        let clips_json = state.with_config(clip_selector_json);
-        clip_selector.refresh_items(&clips_json);
-    }
+    refresh_visible_clip_selector(state, clip_selector);
 
     // 通知は 1 件に絞り、残りはログへ記録する
     let mut menu_errors = menu_errors.into_iter();
@@ -183,6 +180,15 @@ pub fn apply_config_reload(
     }
     crate::log_info!("設定を再読み込みしました: {}", message);
     Ok(ConfigReloadOutcome { message })
+}
+
+/// 表示中の登録クリップセレクターへ再読み込み後の一覧を反映する
+fn refresh_visible_clip_selector(state: &Arc<AppState>, clip_selector: &ClipSelectorWindow) {
+    if clip_selector.is_visible() {
+        let clips_json = state.with_config(clip_selector_json);
+        clip_selector.refresh_items(&clips_json);
+        request_clip_thumbnails(state);
+    }
 }
 
 // ======================================================================

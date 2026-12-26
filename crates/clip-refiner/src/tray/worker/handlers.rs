@@ -15,7 +15,7 @@ use crate::clip_template::{
     ClipTemplateContext, clip_template_uses_clipboard, clip_template_uses_counter,
     expand_clip_template,
 };
-use crate::config::ResolvedClip;
+use crate::config::{AppConfig, PreparedRegisteredImage, RegisteredClip, ResolvedClip};
 use crate::ipc::OneshotProcessResult;
 use crate::refiner::{
     ClipboardProcessOutcome, HtmlClipboard, ImageClipboard, RefineContext, RefineMode,
@@ -349,16 +349,12 @@ fn copy_registered_clip_to_clipboard<C: ImageClipboard + TextClipboard>(
     state: &Arc<AppState>,
     index: usize,
 ) {
-    let (clip, exists, template, counter) = state.with_config(|config| {
-        let entry = config.clips.get(index);
-        (
-            config.resolve_registered_clip(index),
-            entry.is_some(),
-            entry.is_some_and(|entry| entry.template),
-            entry.map_or(0, |entry| entry.counter),
-        )
-    });
-    match clip {
+    // 画像の復号は時間がかかるため、写しを取って設定のロック外で行う
+    let entry = state.with_config(|config| config.clips.get(index).cloned());
+    let exists = entry.is_some();
+    let template = entry.as_ref().is_some_and(|entry| entry.template);
+    let counter = entry.as_ref().map_or(0, |entry| entry.counter);
+    match entry.as_ref().and_then(RegisteredClip::resolve) {
         Some(ResolvedClip::Text(source)) => {
             let next_counter = counter.saturating_add(1);
             let (text, issued_counter) = if template {
@@ -492,7 +488,11 @@ pub(super) fn register_clip_from_clipboard<C: TextClipboard + ImageClipboard>(
     state: &Arc<AppState>,
 ) {
     if let Ok((width, height, rgba)) = clipboard.get_image() {
-        let outcome = state.with_config_mut(|c| c.add_registered_image(width, height, &rgba));
+        // PNG 変換と暗号化の間も UI が設定を参照できるよう、書き込みロックは追加だけに使う
+        let outcome = state
+            .with_config(AppConfig::ensure_registered_clip_capacity)
+            .and_then(|()| PreparedRegisteredImage::save(width, height, &rgba))
+            .and_then(|image| state.with_config_mut(|c| c.add_prepared_registered_image(image)));
         match outcome {
             Ok(()) => {
                 state.save_config();

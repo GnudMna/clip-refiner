@@ -739,6 +739,21 @@ test('clip_image_hover_preview_keeps_only_latest', () => {
     assert.equal(items[1]?.hover_preview, undefined);
 });
 
+/** 画像のプレビューだけが違う一覧と、内容が変わった一覧を区別できること */
+test('clip_differs_only_in_images', () => {
+    const previous: ClipSelectorItem[] = [{ id: '0', label: 'a', kind: 'image', token: '1' }];
+    const item = previous[0] as ClipSelectorItem;
+    assert.equal(ClipSelectorLogic.differsOnlyInImages(previous, [{ ...item }]), true);
+    assert.equal(
+        ClipSelectorLogic.differsOnlyInImages(previous, [{ ...item, thumbnail: 'data:t' }]),
+        true
+    );
+    // ラベルや識別トークン、件数の変化は内容の変化とする
+    assert.equal(ClipSelectorLogic.differsOnlyInImages(previous, [{ ...item, label: 'b' }]), false);
+    assert.equal(ClipSelectorLogic.differsOnlyInImages(previous, [{ ...item, token: '2' }]), false);
+    assert.equal(ClipSelectorLogic.differsOnlyInImages(previous, []), false);
+});
+
 /** 並べ替えの移動先を検索中・登録行・端を除いて求められること */
 test('clip_move_target_index', () => {
     assert.equal(ClipSelectorLogic.canReorder(''), true);
