@@ -80,7 +80,7 @@ E2E 用のビルドは対象と feature を `cargo test` と揃え、互いの�
 | 変更の内容 | 実行するもの |
 | :--- | :--- |
 | `e2e/`、`package.json`、ESLint・Prettier などの設定、`scripts/common/*.ts` だけ | pnpm レーン (+ アプリ・E2E に関われば E2E) |
-| `.rs`、`Cargo.*`、`deny.toml`、`clippy.toml`、`rustfmt.toml`、`about.toml`、`rust-toolchain.toml`、`.cargo/` だけ | supply・rust レーン (E2E はアプリ本体 `crates/clip-refiner*` と `Cargo.*` の変更時のみ) |
+| `.rs`、`Cargo.*`、`deny.toml`、`clippy.toml`、`rustfmt.toml`、`about.toml`、`rust-toolchain.toml`、`.cargo/` だけ | supply・rust レーン (E2E は `crates/clip-refiner/`・`crates/clip-refiner-updater/`・ルートの `Cargo.*`・`.cargo/`・`rust-toolchain.toml` の変更時のみ。`crates/clip-refiner-core/` だけの変更では実行しない) |
 | 上記のどちらにも当たらないファイル (`crates/` の `.rs` 以外、`docs/`、`scripts/`、`CHANGELOG.md`、`assets/` など) | 全レーン (`cargo test` が docs と UI バンドルの整合も検証するため) |
 
 基準が見つからない、または差分が無いときは全チェックを実行する。PR 前・リリース前の最終確認は `-Quick` なしで行う。
@@ -103,13 +103,13 @@ cargo test --doc --features test-helpers
 | モジュール | 検証内容 |
 | :--- | :--- |
 | `monitor` | 監視加工、Undo、自動変換無効時のスキップ、履歴上限、本文上限超過時の非加工、同一テキストの再加工抑制、自身の書き戻しスキップ、パイプライン、連続記録中の自動加工停止、HTML 形式の読み取り (`html-to-markdown`) と書き込み (`markdown-to-rich-text`) |
-| `worker` | 手動加工 (`ProcessMode`)、変更なし加工、Undo 空実行、履歴復元後の再加工抑制 (Polling / Event) |
+| `worker` | 手動加工 (`ProcessMode`)、変更なし加工、Undo 空実行、履歴復元後の再加工抑制 (Polling / Event)、手動加工の結果の履歴への記録、除外形式の維持 |
 | `worker_recovery` | クリップボードワーカーの起動、`restart` による復旧、復旧メニュー表示 |
 | `history` | 暗号化履歴の記録・重複処理・復号 |
 | `regex` | `config` の正規表現設定、コンパイルキャッシュ、Event 方式 |
 | `ocr` | OCR 結果のクリップボード書き込みと再加工抑制 |
 | `record` | 連続記録キュー (FIFO、貼り付け排出、履歴との独立性) |
-| `clips` | 登録クリップの保存・コピーと再加工抑制、本文・ラベルの編集後のコピー、テンプレートの展開 (通常クリップは展開しない・書式不正時はクリップボードを変えない) |
+| `clips` | 登録クリップの保存・コピーと再加工抑制、本文・ラベルの編集後のコピー、テンプレートの展開 (通常クリップは展開しない・書式不正時はクリップボードを変えない) と連番、読み込めないクリップの通知、除外形式の付与 |
 | `settings` | 設定ウィンドウ IPC のマージ・パッチ適用・監視/正規表現/連続記録/自動変換と連続記録の排他・`config.toml` 永続化往復 |
 | `notification` | 通知設定の IPC パッチ・トレイメニュー連携 |
 | `platform` | ホットキー解釈・OS 登録・自動起動状態照会 |
@@ -179,6 +179,7 @@ core クレートの公開加工 API は `crates/clip-refiner-core/tests/` で�
 | トレイアイコンの実クリックでメニューが開くこと | OS シェルのトレイ UI。メニュー ID → イベント経路はユニットで検証 |
 | 既定エディタの実ウィンドウ表示 | `open_config_file` は起動引数をキャプチャテスト済み。実エディタ UI は環境依存 |
 | グローバルホットキーの実キー押下 | 通常のテストはインメモリの登録先 (`FakeRegistrar`) を使い OS に登録しない。実際の OS 登録は `#[ignore]` 付きの `real_os_registration_matches_fake` が検証し、`release.ps1` が `--ignored` で実行する。合成イベントは `hotkey/tests`。他アプリとの競合は実機のみ |
+| ウィンドウの前面表示・フォーカスの取得・表示位置 | E2E は[画面外にアクティブ化せず表示する](#実行中の-pc-への影響)。位置の計算はユニット済み |
 | トースト通知の見た目 | 文言組み立てはユニット済み。OS トースト描画は環境依存 |
 | 連続記録のフォアグラウンド貼り付け (`SendInput`) | 注入ロジックはユニット済み。アクティブウィンドウへの実貼り付けは実機のみ |
 | アプリ更新の `msiexec` の実行・更新の画面・アプリの終了と再起動 | 確認〜検証〜展開は `clip-refiner-updater/tests/update.rs`、成否の判定とボタンの受け付けは `app/flow.rs`・`app/dialog.rs` のユニットテストで固定。実際のインストールと `TaskDialog` の描画は実機のみ |
@@ -234,7 +235,7 @@ assert_eq!(harness.clipboard_text(), "  hello  ");
 
 ## WebView E2E (Playwright)
 
-対話 GUI セッションと WebView2 Runtime が必要 (ヘッドレス非対応)。`check.ps1` でデフォルト実行する。pre-push には含めない (push のたびに WebView のウィンドウが開き数分かかるため)。`/check` の実行時とリリース前 (`release.ps1` が `check.ps1` を呼ぶ) には必ず通す。
+対話 GUI セッションと WebView2 Runtime が必要 (ヘッドレス非対応)。`check.ps1` でデフォルト実行する。pre-push には含めない (push のたびに実行すると時間がかかるため)。`/check` の実行時とリリース前 (`release.ps1` が `check.ps1` を呼ぶ) には必ず通す。
 
 ```powershell
 cargo build --all-targets --features test-helpers
@@ -247,11 +248,27 @@ pnpm run test:e2e
 | :--- | :--- |
 | `settings.spec.ts` | タブの表示と矢印キー移動、監視周期の debounce 保存と外部変更の `config.toml` バナー、履歴クリアの確認ダイアログ、自動変換と連続記録の排他、お気に入り並べ替えの保存、登録クリップ編集ダイアログ (検証・保存失敗の表示・Esc・一覧変更で閉じる) と最小幅での操作ボタンの表示、情報タブのボタンとライセンス表示、閉じるボタン |
 | `quick_selector.spec.ts` | 検索・矢印 / Enter・Escape、カテゴリ見出しの開閉と再表示時の復元、`Ctrl+Enter` による自動変換への切替 (連続記録中を含む)、お気に入り順と `Ctrl+Shift+↑/↓` 並べ替えの保存 |
-| `clip_selector.spec.ts` | 空表示・検索・矢印 / Enter・Escape、`×` による行内の削除確認と Esc での取り消し、並べ替えボタン、テンプレートバッジ、画像のサムネイルとホバープレビュー |
+| `clip_selector.spec.ts` | 空表示・検索・矢印 / Enter・Escape、`×` による行内の削除確認と Esc での取り消し、並べ替えボタン、テンプレートバッジ、画像のサムネイルとホバープレビュー、サムネイル反映時のスクロール位置と削除確認の維持 |
 
-ハーネスは `ClipRefiner.exe --e2e-window settings|quick|clip` を一時設定ディレクトリ (`CLIP_REFINER_CONFIG_DIR`) で起動し、stdout の `E2E_READY` のあと Playwright が CDP 接続する。実行ファイルパスは `CLIP_REFINER_E2E_EXE` で上書きできる (未設定時は Cargo の target ディレクトリの `debug/ClipRefiner.exe`)。失敗したテストは `fixtures.ts` が手動で記録した Playwright トレースを `test-results/**/trace.zip` に残す (`npx playwright show-trace`)。
+ハーネスは `ClipRefiner.exe --e2e-window settings|quick|clip` を一時設定ディレクトリ (`CLIP_REFINER_CONFIG_DIR`) で起動し、stdout の `E2E_READY` のあと Playwright が CDP 接続する。実行ファイルパスは `CLIP_REFINER_E2E_EXE` で上書きできる (未設定時は Cargo の target ディレクトリの `debug/ClipRefiner.exe`)。失敗したテストは `fixtures.ts` が手動で記録した Playwright トレースを `test-results/**/trace.zip` に残す (`pnpm exec playwright show-trace <trace.zip>`)。
 
 ハーネスは終了時に、一時設定ディレクトリと `%TEMP%` の `ClipRefiner-WebView2-e2e-<ポート>` (全 `WebView` で共有する WebView2 のデータ) を削除する。強制終了で残った分は、次の実行の開始時 (`e2e/support/global_setup.ts`) に、作成から 10 分以上たったものだけ削除する。
+
+### 実行中の PC への影響
+
+実行中も PC を操作できるよう、`--e2e-window` で起動したアプリは OS の状態に触れない (`tray/e2e.rs`)。
+
+| 対象 | E2E での動作 |
+| :--- | :--- |
+| ウィンドウ | 画面外にアクティブ化せず表示する。最前面にもせず、タスクバーにも出さない。キー・マウス操作は CDP で `WebView` に直接送り、フォーカスは Playwright がエミュレートする |
+| クリップボード | プロセス内のクリップボード (`tray/worker/isolated_clipboard.rs`) を使い、OS のクリップボードは読み書きも監視もしない |
+| グローバルホットキー | インメモリの登録先 (`FakeRegistrar`) を使い、OS に登録しない |
+| トースト通知 | 表示しない |
+| 自動起動の登録 | 起動時に古い登録を削除しない。設定ウィンドウでの切り替えは実際のレジストリに書き込むため、テストでは操作しない |
+
+トレイアイコンだけは、テストごとに一時的に現れる。
+
+テストごとに設定ディレクトリ・CDP ポート・WebView2 のデータも分けているため、`playwright.config.ts` の `workers` の数だけ並列に実行する。並列数は `pnpm run test:e2e --workers=1` のように変えられる。
 
 ## プロパティテスト (`proptest`)
 

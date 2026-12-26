@@ -77,6 +77,16 @@ fn apply_pipeline_to_text_reports_parser_input_too_large() {
     );
 }
 
+/// 無効な正規表現パターンは変更なしではなく `InvalidRegex` になること
+#[test]
+fn apply_pipeline_to_text_reports_invalid_regex() {
+    let ctx = RefineContext::with_regex(crate::config::RegexSettings::single("(", ""));
+    let result = apply_pipeline_to_text("text", &[RefineMode::RegexReplace], &ctx);
+    // 打ち切りとして扱う
+    assert_eq!(result, Err(ClipboardProcessError::InvalidRegex));
+    assert!(ClipboardProcessError::InvalidRegex.is_skip());
+}
+
 /// 変更がなくパースに失敗した場合は、理由付きの `ParseFailed` になるようにすること
 #[test]
 fn apply_pipeline_to_text_reports_parse_failure() {
@@ -246,6 +256,30 @@ fn process_image_clipboard_returns_no_image_without_bitmap() {
     );
 }
 
+/// Excel 固有の形式がある場合は描画画像の到着をリトライして待つこと
+#[test]
+fn process_image_clipboard_waits_with_excel_format() {
+    let mut cb = InMemoryTextClipboard::with_text("A\tB\n1\t2").with_excel_format();
+
+    assert_eq!(
+        process_image_clipboard(&mut cb, RefineMode::ExcelToImage, &empty_ctx()),
+        Err(ClipboardProcessError::NoImage)
+    );
+    assert!(cb.image_reads() > 1);
+}
+
+/// Excel 固有の形式が無い場合は描画画像を待たないこと
+#[test]
+fn process_image_clipboard_does_not_wait_without_excel_format() {
+    let mut cb = InMemoryTextClipboard::with_text("hello");
+
+    assert_eq!(
+        process_image_clipboard(&mut cb, RefineMode::ExcelToImage, &empty_ctx()),
+        Err(ClipboardProcessError::NoImage)
+    );
+    assert_eq!(cb.image_reads(), 1);
+}
+
 /// 描画画像がある場合はクリップボードへ書き込むようにすること
 #[test]
 fn process_image_clipboard_writes_excel_bitmap() {
@@ -319,6 +353,86 @@ bold",
 **bold**"
     );
     assert_eq!(cb.html(), None);
+}
+
+/// 文字から始まる `CF_HTML` の断片も変換するようにすること
+#[test]
+fn html_to_markdown_converts_clipboard_html_starting_with_text() {
+    let mut cb = InMemoryTextClipboard::with_text("Hello world").with_html("Hello <b>world</b>");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(&mut cb, &[RefineMode::HtmlToMarkdown], &empty_ctx()),
+        Ok(ClipboardProcessOutcome::Processed(
+            "Hello **world**".to_string()
+        ))
+    );
+}
+
+/// タグを含まない `CF_HTML` の断片は変換しないようにすること
+#[test]
+fn html_to_markdown_ignores_clipboard_html_without_tags() {
+    let code = "let a_b = 1;\n    a_b";
+    let mut cb = InMemoryTextClipboard::with_text(code).with_html(code);
+
+    assert_eq!(
+        process_clipboard_pipeline_io(&mut cb, &[RefineMode::HtmlToMarkdown], &empty_ctx()),
+        Ok(ClipboardProcessOutcome::Unchanged)
+    );
+    assert_eq!(cb.text(), code);
+}
+
+/// タグを含まない `CF_HTML` の断片は、後段へエスケープされていないテキストを渡すこと
+///
+/// テキストがタグの形でも、HTML としては変換しない
+#[test]
+fn html_to_markdown_passes_text_for_fragment_without_tags() {
+    for (text, expected) in [(" A & B ", "A & B"), (" <p>x</p> ", "<p>x</p>")] {
+        let fragment = text.replace('&', "&amp;").replace('<', "&lt;");
+        let mut cb = InMemoryTextClipboard::with_text(text).with_html(fragment);
+
+        assert_eq!(
+            process_clipboard_pipeline_io(
+                &mut cb,
+                &[RefineMode::HtmlToMarkdown, RefineMode::Trim],
+                &empty_ctx(),
+            ),
+            Ok(ClipboardProcessOutcome::Processed(expected.to_string()))
+        );
+        assert_eq!(cb.text(), expected);
+    }
+}
+
+/// テキストがなくタグを含まない `CF_HTML` の断片は、文字参照を戻して後段へ渡すこと
+#[test]
+fn html_to_markdown_decodes_fragment_without_tags_and_text() {
+    let mut cb = InMemoryTextClipboard::with_text("").with_html(" A &amp; B ");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(
+            &mut cb,
+            &[RefineMode::HtmlToMarkdown, RefineMode::Trim],
+            &empty_ctx(),
+        ),
+        Ok(ClipboardProcessOutcome::Processed("A & B".to_string()))
+    );
+    assert_eq!(cb.text(), "A & B");
+}
+
+/// 変換結果が空の場合は、読み取ったままの断片を後段へ渡すようにすること
+#[test]
+fn html_to_markdown_passes_original_fragment_when_result_is_empty() {
+    let mut cb = InMemoryTextClipboard::with_text("x").with_html("  <style>p{}</style>  ");
+
+    assert_eq!(
+        process_clipboard_pipeline_io(
+            &mut cb,
+            &[RefineMode::HtmlToMarkdown, RefineMode::Trim],
+            &empty_ctx(),
+        ),
+        Ok(ClipboardProcessOutcome::Processed(
+            "<style>p{}</style>".to_string()
+        ))
+    );
 }
 
 /// `CF_HTML` が無い場合はテキストを HTML ソースとして変換するようにすること

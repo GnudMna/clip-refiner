@@ -499,7 +499,9 @@ fn reload_registers_remaining_hotkeys_when_one_conflicts() {
 
     // 途中のキー (undo) を別マネージャーに占有させ、起動時に登録できなかった状態にする
     let os = FakeRegistrar::new();
-    let conflict_key = resolve::ResolvedHotkeys::from_settings(&initial).undo;
+    let conflict_key = resolve::ResolvedHotkeys::from_settings(&initial)
+        .undo
+        .expect("undo は有効");
     os.register(conflict_key).expect("衝突キーの占有に失敗");
 
     let (mut handler, failures) =
@@ -516,6 +518,27 @@ fn reload_registers_remaining_hotkeys_when_one_conflicts() {
     assert_eq!(failures.len(), 1, "再登録でも衝突した 1 件だけが失敗する");
     assert_eq!(failures[0].binding, "Alt+Ctrl+Shift+F15");
     assert_ne!(handler.quit_hotkey_id(), quit_before);
+}
+
+/// 空文字の固定ホットキーは OS に登録せず、空いたキーをお気に入りへ割り当てられること
+#[test]
+fn empty_fixed_hotkey_is_not_registered() {
+    let mut hotkeys = test_hotkeys();
+    let released = resolve::ResolvedHotkeys::from_settings(&hotkeys)
+        .quit
+        .expect("quit は有効");
+    hotkeys.favorite_mode_slots = vec![std::mem::take(&mut hotkeys.quit)];
+
+    let (handler, failures) = HotkeyHandler::with_registrar(
+        Box::new(FakeRegistrar::new()),
+        &hotkeys,
+        &[RefineMode::JsonFormat],
+    );
+
+    // 無効化は登録失敗ではなく、固定割り当てからも外れる
+    assert_registered(&failures, "無効化を含む登録に失敗");
+    assert_eq!(handler.registered_hotkeys().len(), 9);
+    assert_eq!(handler.favorite_hotkey_id_at(0), Some(released.id()));
 }
 
 /// 実際の OS 登録で、登録・再登録・衝突の失敗報告が `FakeRegistrar` と同じ結果になること
@@ -550,7 +573,9 @@ fn real_os_registration_matches_fake() {
 
     // 別マネージャーが占有しているキーは、失敗一覧に 1 件として報告される
     let occupier = GlobalHotKeyManager::new().expect("衝突用マネージャーの初期化に失敗");
-    let conflict_key = resolve::ResolvedHotkeys::from_settings(&initial).undo;
+    let conflict_key = resolve::ResolvedHotkeys::from_settings(&initial)
+        .undo
+        .expect("undo は有効");
     occupier
         .register(conflict_key)
         .expect("衝突キーの占有に失敗");

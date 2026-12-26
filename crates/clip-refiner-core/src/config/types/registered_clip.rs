@@ -70,6 +70,33 @@ impl RegisteredClip {
         self.image_file.is_some()
     }
 
+    /// コピー用の内容へ復号する
+    ///
+    /// テキストは都度復号して `SecretString` として返し、画像は読み込んで復号する
+    /// 画像は時間がかかるため、設定をロックする場合はこの値を複製してロックの外で呼ぶ
+    ///
+    /// # Returns
+    /// * `Option<ResolvedClip>` - 解決済みの内容。読み込みや復号に失敗した場合は `None`
+    pub fn resolve(&self) -> Option<ResolvedClip> {
+        if let Some(ref image_file) = self.image_file {
+            let (width, height, rgba) =
+                super::super::registered_images::load_registered_image(image_file)
+                    .inspect_err(|err| tracing::error!("登録画像の読み込みに失敗: {err:?}"))
+                    .ok()?;
+            Some(ResolvedClip::Image {
+                width,
+                height,
+                rgba,
+            })
+        } else {
+            let text =
+                super::super::registered_clips::decrypt_registered_clip_text(&self.text_ciphertext)
+                    .inspect_err(|err| tracing::error!("登録クリップ本文の読み込みに失敗: {err:?}"))
+                    .ok()?;
+            Some(ResolvedClip::Text(text))
+        }
+    }
+
     /// 一覧内の位置が変わっても同じ登録クリップを指せる識別トークンを返す
     ///
     /// 暗号文 (ノンスを含むため登録ごとに異なる) または画像ファイル名から導出する
@@ -236,6 +263,9 @@ pub enum AddRegisteredClipError {
     /// 登録画像の形式または内容が不正
     #[error("登録画像の形式が不正です")]
     ImageInvalid,
+    /// 登録画像の暗号化保存に失敗
+    #[error("登録画像の保存に失敗しました")]
+    ImageSaveFailed,
     /// 本文の暗号化に失敗
     #[error("登録クリップの暗号化に失敗しました")]
     EncryptFailed,
@@ -257,6 +287,7 @@ impl AddRegisteredClipError {
             Self::LimitReached => "登録クリップの件数が上限に達しています",
             Self::ImageTooLarge => "登録画像のサイズが上限を超えています",
             Self::ImageInvalid => "登録画像の形式が不正です",
+            Self::ImageSaveFailed => "登録画像の保存に失敗しました",
             Self::EncryptFailed => "登録クリップの暗号化に失敗しました",
         }
     }

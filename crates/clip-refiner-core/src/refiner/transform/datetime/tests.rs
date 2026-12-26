@@ -280,6 +280,22 @@ fn test_to_unix_timestamp_japanese_flexible() {
     }
 }
 
+/// 和文形式は年が 4 桁でない日付を西暦とみなさず、元の文字列を返すこと
+#[test]
+fn test_japanese_requires_four_digit_year() {
+    for input in [
+        "23年11月15日",
+        "２３年１１月１５日",
+        "23年11月15日(水) 07時13分20秒",
+        "5年11月15日 07:13",
+        "023年11月15日",
+    ] {
+        let output = to_iso8601(input);
+        assert_eq!(output, input);
+        assert!(matches!(output, Cow::Borrowed(_)), "input={input}");
+    }
+}
+
 /// 秒・ミリ秒・マイクロ秒・ナノ秒のタイムスタンプを桁数で判定し、ミリ秒より細かい桁を切り捨てるようにすること
 #[test]
 fn test_timestamp_unit_detection() {
@@ -330,6 +346,15 @@ fn test_excel_serial() {
     assert_eq!(to_datetime_string_utc("2958465"), "1970-02-04 05:47:45");
     // 範囲外の小数は Unix タイムスタンプのまま扱う
     assert_eq!(to_datetime_string_utc("60.0"), "1970-01-01 00:01:00.000");
+}
+
+/// `(` が長く続く行でも短時間で終わり、元の文字列を返すこと
+#[test]
+fn test_to_datetime_string_many_parens() {
+    let input = "(".repeat(400_000);
+    let start = std::time::Instant::now();
+    assert!(matches!(to_datetime_string(&input), Cow::Borrowed(_)));
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
 }
 
 /// 曜日付き・全角文字・ドット区切り・区切りなしの日時を変換すること

@@ -149,6 +149,35 @@ test.describe('登録クリップセレクター WebView', () => {
         await expect(preview.locator('.image-hover-preview-caption')).toContainText('画像クリップ');
     });
 
+    test('サムネイルの反映ではスクロール位置と削除の確認待ちを保つ', async ({ page }) => {
+        const refresh = (thumbnail?: string) =>
+            page.evaluate((png) => {
+                window.refreshItems(
+                    Array.from({ length: 40 }, (_, index) => ({
+                        id: String(index),
+                        label: `画像 ${index}`,
+                        kind: 'image',
+                        ...(png ? { thumbnail: png } : {}),
+                    }))
+                );
+            }, thumbnail);
+
+        await refresh();
+        const clipItems = page.locator('#results .item:not(.action)');
+        await clipItems.nth(30).locator('.item-delete').click();
+        const results = page.locator('#results');
+        const scrollTop = await results.evaluate((el) => el.scrollTop);
+        expect(scrollTop).toBeGreaterThan(0);
+
+        await refresh(TINY_PNG_DATA_URL);
+        await expect(clipItems.nth(30).locator('.item-thumbnail')).toHaveAttribute(
+            'src',
+            TINY_PNG_DATA_URL
+        );
+        await expect(clipItems.nth(30).locator('.delete-confirm-ok')).toBeVisible();
+        expect(await results.evaluate((el) => el.scrollTop)).toBe(scrollTop);
+    });
+
     test('Escape でセレクターが閉じる', async ({ page }) => {
         await expect(page.locator('#container')).toBeVisible();
         const closed = page.waitForEvent('close', { timeout: 15_000 });

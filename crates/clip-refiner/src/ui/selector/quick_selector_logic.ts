@@ -1,3 +1,5 @@
+import { normalizeText } from './search_text.ts';
+
 export interface QuickSelectorMode {
     id: string;
     label: string;
@@ -59,7 +61,7 @@ const QuickSelectorLogic = (function () {
         }
 
         const fields = [mode.label, mode.category, mode.value, mode.id];
-        return fields.some((field) => field && field.toLowerCase().includes(query));
+        return fields.some((field) => field && normalizeText(field).includes(query));
     }
 
     /**

@@ -163,6 +163,10 @@ pub enum ClipsEvent {
     RequestFullText(usize),
     /// 登録クリップセレクターのホバー表示用に画像のプレビューを返す要求
     RequestImagePreview(usize),
+    /// 別スレッドで作ったホバー表示用プレビューができた通知
+    ImagePreviewReady(usize),
+    /// 別スレッドで作った一覧用サムネイルができた通知
+    ThumbnailsReady,
     /// 設定ウィンドウの編集用に本文の全文を返す要求
     RequestEditOpen(ClipRef),
     /// 設定ウィンドウから預かった編集内容の保存要求

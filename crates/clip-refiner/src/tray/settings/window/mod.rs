@@ -29,7 +29,8 @@ use super::snapshot::SettingsSnapshot;
 use crate::consts;
 use crate::tray::menu::create_window_icon;
 use crate::tray::selector::{
-    WebSelectorWindow, WebViewWindowOptions, json_parse_call_script, settings_load_script,
+    WebSelectorWindow, WebViewWindowOptions, json_parse_call_script, request_clip_thumbnails,
+    settings_load_script,
 };
 use crate::tray::state::{AppEvent, AppState, ClipRef};
 use crate::user_error::titles;
@@ -132,7 +133,7 @@ impl SettingsWindow {
     /// * `self` - この `SettingsWindow`
     pub fn focus(&self) {
         if let Some(inner) = self.inner.borrow().as_ref() {
-            inner.window().set_focus();
+            inner.focus();
         }
     }
 
@@ -437,7 +438,8 @@ fn build_hidden_settings_window(event_loop: &EventLoopWindowTarget<AppEvent>) ->
         .with_visible(false)
         .with_resizable(true)
         .with_min_inner_size(tao::dpi::LogicalSize::new(640.0, 480.0));
-    let window = apply_geometry_to_builder(builder, geometry).build(event_loop)?;
+    let builder = apply_geometry_to_builder(builder, geometry);
+    let window = crate::tray::e2e::configure_window(builder).build(event_loop)?;
     apply_title_bar_colors(&window);
     apply_saved_position(&window, geometry);
     Ok(window)
@@ -465,6 +467,8 @@ pub(crate) fn open_settings_window(
     settings: &SettingsWindow,
 ) {
     let snapshot = state.with_config(SettingsSnapshot::from_config);
+    // 未作成のサムネイルは別スレッドで作り、完了後に一覧を更新する
+    request_clip_thumbnails(state);
     if settings.is_visible() {
         settings.load_snapshot(&snapshot.to_json());
         settings.focus();

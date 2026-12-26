@@ -6,6 +6,7 @@ use super::favorites::{FavoriteMoveDirection, FavoriteToggleResult};
 use super::hotkeys::HotkeySettings;
 use super::monitor::MonitorMode;
 use super::notification::NotificationSettings;
+use super::prepared_image::PreparedRegisteredImage;
 use super::regex::RegexSettings;
 use super::registered_clip::{
     AddRegisteredClipError, RegisteredClip, ResolvedClip, UpdateRegisteredClipError,
@@ -17,6 +18,22 @@ use crate::refiner::RefineMode;
 /// 設定ファイルに `version` が無い場合のデシリアライズ用デフォルト
 fn default_config_version() -> u32 {
     consts::CONFIG_VERSION
+}
+
+/// 変換モードの既定値を返す
+///
+/// # Returns
+/// * `RefineMode` - 常に `RefineMode::UrlDecode`
+fn default_mode() -> RefineMode {
+    RefineMode::UrlDecode
+}
+
+/// 監視周期の既定値を返す
+///
+/// # Returns
+/// * `u64` - 監視周期 (ミリ秒)
+fn default_interval_ms() -> u64 {
+    1000
 }
 
 /// 履歴の最大保持数を返す
@@ -66,11 +83,13 @@ pub struct AppConfig {
     #[serde(default)]
     pub auto_refine_enabled: bool,
     /// 最後に使用した(または常駐時に使用する)変換モード
+    #[serde(default = "default_mode")]
     pub mode: RefineMode,
     /// 監視時に順に適用する変換モードの連鎖 (空の場合は `mode` のみを使用)
     #[serde(default)]
     pub pipeline: Vec<RefineMode>,
     /// 監視周期(ミリ秒)。ポーリング方式の場合に使用される
+    #[serde(default = "default_interval_ms")]
     pub interval_ms: u64,
     /// 使用する監視方式 (`Event` 既定。`Polling` も可)
     #[serde(default)]
@@ -129,9 +148,9 @@ impl Default for AppConfig {
         Self {
             version: consts::CONFIG_VERSION,
             auto_refine_enabled: false,
-            mode: RefineMode::UrlDecode,
+            mode: default_mode(),
             pipeline: Vec::new(),
-            interval_ms: 1000,
+            interval_ms: default_interval_ms(),
             monitor_mode: MonitorMode::default(),
             selector_webview_retention: SelectorWebviewRetention::default(),
             selector_webview_idle_minutes: consts::DEFAULT_SELECTOR_WEBVIEW_IDLE_MINUTES,
@@ -254,7 +273,7 @@ impl AppConfig {
 
     /// 指定インデックスの登録クリップボード内容を返す
     ///
-    /// テキスト件は都度復号し、`SecretString` として返す (平文はストアに残さない)
+    /// 復号の扱いは `RegisteredClip::resolve` と同じ
     ///
     /// # Arguments
     /// * `self` - 参照元の設定
@@ -263,22 +282,7 @@ impl AppConfig {
     /// # Returns
     /// * `Option<ResolvedClip>` - コピー用の解決済み内容。範囲外や復号失敗の場合は `None`
     pub fn resolve_registered_clip(&self, index: usize) -> Option<ResolvedClip> {
-        let entry = self.clips.get(index)?;
-        if let Some(ref image_file) = entry.image_file {
-            let (width, height, rgba) =
-                super::super::registered_images::load_registered_image(image_file).ok()?;
-            Some(ResolvedClip::Image {
-                width,
-                height,
-                rgba,
-            })
-        } else {
-            let text = super::super::registered_clips::decrypt_registered_clip_text(
-                &entry.text_ciphertext,
-            )
-            .ok()?;
-            Some(ResolvedClip::Text(text))
-        }
+        self.clips.get(index)?.resolve()
     }
 
     /// クリップボードの内容を登録クリップとして追加する
@@ -329,7 +333,24 @@ impl AppConfig {
         Ok(())
     }
 
+    /// 登録クリップをもう 1 件追加できることを確かめる
+    ///
+    /// # Returns
+    /// * `Result<(), AddRegisteredClipError>` - 追加できる場合は `Ok(())`
+    ///
+    /// # Errors
+    /// 件数上限に達している場合
+    pub fn ensure_registered_clip_capacity(&self) -> Result<(), AddRegisteredClipError> {
+        if self.clips.len() >= consts::MAX_REGISTERED_CLIPS {
+            return Err(AddRegisteredClipError::LimitReached);
+        }
+        Ok(())
+    }
+
     /// クリップボードの画像を登録画像として追加する
+    ///
+    /// 保存と追加をまとめて行う。設定をロックして使う場合は、`PreparedRegisteredImage::save` を
+    /// ロックの外で実行してから `add_prepared_registered_image` を呼ぶ
     ///
     /// # Arguments
     /// * `self` - 追加先の設定
@@ -348,27 +369,35 @@ impl AppConfig {
         height: u32,
         rgba: &[u8],
     ) -> Result<(), AddRegisteredClipError> {
-        if self.clips.len() >= consts::MAX_REGISTERED_CLIPS {
-            return Err(AddRegisteredClipError::LimitReached);
-        }
+        self.ensure_registered_clip_capacity()?;
+        let prepared = PreparedRegisteredImage::save(width, height, rgba)?;
+        self.add_prepared_registered_image(prepared)
+    }
 
-        let image_file = super::super::registered_images::save_registered_image(
-            width, height, rgba,
-        )
-        .map_err(|err| {
-            tracing::error!("登録画像の保存に失敗: {:?}", err);
-            if err.to_string().contains("上限") {
-                AddRegisteredClipError::ImageTooLarge
-            } else {
-                AddRegisteredClipError::ImageInvalid
-            }
-        })?;
+    /// 保存済みの登録画像を登録クリップへ追加する
+    ///
+    /// # Arguments
+    /// * `self` - 追加先の設定
+    /// * `prepared` - 保存済みの登録画像
+    ///
+    /// # Returns
+    /// * `Result<(), AddRegisteredClipError>` - 追加に成功した場合は `Ok(())`
+    ///
+    /// # Errors
+    /// 件数上限に達している場合 (保存したファイルは削除する)
+    pub fn add_prepared_registered_image(
+        &mut self,
+        prepared: PreparedRegisteredImage,
+    ) -> Result<(), AddRegisteredClipError> {
+        self.ensure_registered_clip_capacity()?;
+        let (image_file, label) = prepared.into_parts();
 
+        // ラベルをここで設定し、正規化で画像を復号し直さないようにする
         self.clips.push(RegisteredClip {
-            label: String::new(),
+            label,
             preview: String::new(),
             text_ciphertext: Arc::default(),
-            image_file: Some(image_file),
+            image_file,
             template: false,
             counter: 0,
         });

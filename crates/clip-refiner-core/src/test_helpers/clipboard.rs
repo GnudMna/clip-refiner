@@ -17,6 +17,8 @@ pub struct InMemoryTextClipboard {
     source_image: Option<(u32, u32, Vec<u8>)>,
     written_image: Option<(u32, u32, Vec<u8>)>,
     image_written_as_file: bool,
+    excel_format: bool,
+    image_reads: u32,
     fail_on_read: bool,
     text_unavailable: bool,
     fail_on_write: bool,
@@ -48,6 +50,8 @@ impl InMemoryTextClipboard {
             source_image: None,
             written_image: None,
             image_written_as_file: false,
+            excel_format: false,
+            image_reads: 0,
             fail_on_read: false,
             text_unavailable: false,
             fail_on_write: false,
@@ -73,6 +77,19 @@ impl InMemoryTextClipboard {
             source_image: Some((width, height, rgba)),
             ..self
         }
+    }
+
+    /// Excel 固有の形式 (BIFF など) を同時に保持するクリップボードを生成する
+    ///
+    /// # Arguments
+    /// * `self` - ベースとなるインメモリクリップボード
+    ///
+    /// # Returns
+    /// * `Self` - Excel からのコピーとして扱うクリップボード
+    #[must_use]
+    pub fn with_excel_format(mut self) -> Self {
+        self.excel_format = true;
+        self
     }
 
     /// HTML 形式 (`CF_HTML` の断片) を同時に保持するクリップボードを生成する
@@ -231,6 +248,17 @@ impl InMemoryTextClipboard {
     pub fn image_written_as_file(&self) -> bool {
         self.image_written_as_file
     }
+
+    /// `get_image` が呼ばれた回数を返す
+    ///
+    /// # Arguments
+    /// * `self` - 参照元のインメモリクリップボード
+    ///
+    /// # Returns
+    /// * `u32` - 呼び出し回数 (失敗した呼び出しを含む)
+    pub fn image_reads(&self) -> u32 {
+        self.image_reads
+    }
 }
 
 impl TextClipboard for InMemoryTextClipboard {
@@ -246,6 +274,7 @@ impl TextClipboard for InMemoryTextClipboard {
             self.text = copy.text;
             self.html = None;
             self.rtf = None;
+            self.excel_format = false;
             self.excluded_from_monitoring = copy.excluded_from_monitoring;
             self.change_token += 1;
         }
@@ -263,6 +292,7 @@ impl TextClipboard for InMemoryTextClipboard {
         self.html = None;
         self.rtf = None;
         self.source_image = None;
+        self.excel_format = false;
         self.change_token += 1;
         Ok(())
     }
@@ -284,6 +314,7 @@ impl TextClipboard for InMemoryTextClipboard {
 
 impl ImageClipboard for InMemoryTextClipboard {
     fn get_image(&mut self) -> Result<(u32, u32, Vec<u8>), ClipboardIoError> {
+        self.image_reads += 1;
         self.source_image
             .clone()
             .ok_or(ClipboardIoError::ImageUnavailable)
@@ -297,9 +328,11 @@ impl ImageClipboard for InMemoryTextClipboard {
     ) -> Result<(), ClipboardIoError> {
         // OS クリップボードと同様に、画像の書き込みで他の形式を消す
         self.text.clear();
+        self.excluded_from_monitoring = false;
         self.text_unavailable = true;
         self.html = None;
         self.rtf = None;
+        self.excel_format = false;
         self.source_image = Some((width, height, rgba.clone()));
         self.written_image = Some((width, height, rgba));
         self.image_written_as_file = false;
@@ -316,6 +349,32 @@ impl ImageClipboard for InMemoryTextClipboard {
         self.set_image(width, height, rgba)?;
         self.image_written_as_file = true;
         Ok(())
+    }
+
+    fn set_excluded_image(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        self.set_image(width, height, rgba)?;
+        self.excluded_from_monitoring = true;
+        Ok(())
+    }
+
+    fn set_excluded_image_as_file(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        self.set_image_as_file(width, height, rgba)?;
+        self.excluded_from_monitoring = true;
+        Ok(())
+    }
+
+    fn has_excel_format(&mut self) -> bool {
+        self.excel_format
     }
 }
 
@@ -334,6 +393,7 @@ impl HtmlClipboard for InMemoryTextClipboard {
         self.html = Some(html);
         self.rtf = None;
         self.source_image = None;
+        self.excel_format = false;
         self.change_token += 1;
         Ok(())
     }

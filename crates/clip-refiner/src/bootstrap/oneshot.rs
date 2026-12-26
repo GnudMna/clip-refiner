@@ -125,7 +125,8 @@ fn run_once_local(pipeline: &[RefineMode], ctx: &RefineContext) -> Result<()> {
 
 /// 設定と CLI 引数から加工コンテキストを組み立てる
 ///
-/// `--regex-preset` に一致するプリセットが無い場合はエラーにする
+/// `--regex-preset` に一致するプリセットが無い場合と、
+/// `--regex-pattern` が無効な場合はエラーにする
 fn build_refinement_context(config: &AppConfig, args: &Args) -> Result<RefineContext> {
     let mut ctx = RefineContext::from_config(config);
 
@@ -146,6 +147,14 @@ fn build_refinement_context(config: &AppConfig, args: &Args) -> Result<RefineCon
             args.regex_case_insensitive.then_some(true),
             args.regex_multiline.then_some(true),
         );
+    }
+
+    // 設定側のパターンは正規表現モードだけが使うため、加工時の判定に任せる
+    if args.regex_pattern.is_some() {
+        let validation = refiner::validate_regex_settings(&ctx.regex);
+        if !validation.valid {
+            anyhow::bail!("正規表現の指定が無効です: {}", validation.message);
+        }
     }
 
     Ok(ctx)
@@ -304,6 +313,35 @@ mod tests {
 
         let err = build_refinement_context(&AppConfig::default(), &args).expect_err("error");
         assert!(err.to_string().contains("存在しない"));
+    }
+
+    /// `--regex-pattern` に無効なパターンを渡したときエラーになること
+    #[test]
+    fn build_refinement_context_rejects_invalid_regex_pattern() {
+        let args = Args {
+            regex_pattern: Some("(".to_string()),
+            ..sample_args_for_test()
+        };
+
+        let err = build_refinement_context(&AppConfig::default(), &args).expect_err("error");
+        assert!(err.to_string().contains("パターンが無効です"));
+    }
+
+    /// `--regex-pattern` を指定しなければ設定側の無効なパターンはエラーにしないこと
+    #[test]
+    fn build_refinement_context_keeps_invalid_preset_without_pattern_override() {
+        use crate::config::RegexSettings;
+
+        let config = AppConfig {
+            regex: RegexSettings::single("(", ""),
+            ..AppConfig::default()
+        };
+        let args = Args {
+            regex_case_insensitive: true,
+            ..sample_args_for_test()
+        };
+
+        assert!(build_refinement_context(&config, &args).is_ok());
     }
 
     /// CLI 上書きが無いとき有効プリセットの全ステップを維持すること

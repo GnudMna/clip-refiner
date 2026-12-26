@@ -57,9 +57,14 @@ fn sort_with(text: &str, descending: bool, natural: bool) -> Cow<'_, str> {
     let endings: Vec<&str> = units.iter().map(|(_, ending)| *ending).collect();
 
     // (比較キー, 元の文字列)
+    // 行末の単独の CR は、並び替えで LF の前に来ると CRLF の一部になる
+    // 比較に含めると再度並び替えたときに順序が変わるため、キーから除く
     let mut entries: Vec<(String, &str)> = units
         .into_iter()
-        .map(|(unit, _)| (unit.lines().next().unwrap_or("").to_lowercase(), unit))
+        .map(|(unit, _)| {
+            let first_line = unit.lines().next().unwrap_or("");
+            (first_line.trim_end_matches('\r').to_lowercase(), unit)
+        })
         .collect();
     let compare = key_comparator(natural);
     if descending {
@@ -631,6 +636,20 @@ mod tests {
         let output = sort_lines("a,x\n0\",\n\"x", false);
         assert_eq!(output, "\"x\n0\",\na,x");
         assert_eq!(sort_lines(&output, false), output);
+    }
+
+    /// 行末に単独の CR がある行を含んでも、再度並び替えたときに順序が変わらないようにすること
+    ///
+    /// CR が次の LF と結合して CRLF になり、行の内容から CR が消える
+    #[test]
+    fn test_sort_lines_with_trailing_cr_is_stable() {
+        let input = "\r\r\n \n\t";
+        for descending in [false, true] {
+            let output = sort_lines(input, descending);
+            assert_eq!(sort_lines(&output, descending), output);
+            let natural = sort_lines_natural(input, descending);
+            assert_eq!(sort_lines_natural(&natural, descending), natural);
+        }
     }
 
     /// CSVレコードの昇順ソートできるようにすること

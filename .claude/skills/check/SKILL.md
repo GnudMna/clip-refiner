@@ -19,17 +19,20 @@ description: 品質チェック一式 (scripts/windows/check.ps1) を実行し�
 
 ## 失敗したとき
 
-`check.ps1` は最初の失敗で止まる。出力から失敗した項目を特定し、次のとおり直してから、その項目だけを再実行して確認する。通ったら `check.ps1` 全体を再実行する。
+`check.ps1` はレーン (supply / rust / pnpm) を並列に実行し、各レーンは最初の失敗で止まる。複数のレーンが同時に失敗することがあり、失敗した項目より後は未実行のままになる。行頭の `[レーン名]` と末尾の一覧から失敗した項目をすべて特定し、次のとおり直してから、その項目だけを再実行して確認する。通ったら `check.ps1` 全体を再実行する。
 
 | 失敗した項目 | 直し方 | 項目だけの確認 |
 | :--- | :--- | :--- |
 | Rust の整形 | `cargo fmt` | `cargo fmt --check` |
 | Clippy | 警告の原因をコードで直す | `./scripts/windows/clippy.ps1` |
+| rustdoc | 壊れた intra-doc リンクなどの警告をコメントで直す | `$env:RUSTDOCFLAGS = '-D warnings'; cargo doc --workspace --no-deps --features test-helpers; cargo doc -p clip-refiner-core --no-default-features --no-deps` |
 | `cargo deny` | 直さずにユーザーへ報告する (依存・`deny.toml` の変更は判断が要る) | `cargo deny check` |
 | `pnpm audit` | 直さずにユーザーへ報告する (`pnpm audit --fix` は `markdownlint-cli2` を旧版へ戻すため使わない) | `pnpm run audit:deps` |
 | UI バンドルの最新性 | `pnpm run build:ui` | `pnpm run build:ui:check` |
 | ESLint | 指摘をコードで直す | `pnpm run lint` |
 | Prettier | `./scripts/windows/format.ps1` | `pnpm run format:check` |
+| TypeScript の型チェック | 型エラーをコードで直す | `pnpm run typecheck` |
+| knip | 使っていない `export` を外し、循環 import を解消する | `pnpm run knip` |
 | UI のカバレッジ | 足りないテストを書く。下限を下げたり、DOM に依存しないファイルを `unmeasuredFiles` に足したりしない | `pnpm run test:ui:coverage` |
 | markdownlint | `pnpm run lint:md:fix` で直し、差分を確認する。残りは手で直す | `pnpm run lint:md` |
 | テスト | 失敗の原因を直す | `cargo test --test flow <モジュール名>::` などで絞る |

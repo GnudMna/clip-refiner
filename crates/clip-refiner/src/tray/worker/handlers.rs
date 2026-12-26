@@ -4,6 +4,7 @@ use std::sync::mpsc::Sender;
 
 use super::super::clipboard_monitor::ObservedClipboard;
 use super::super::dispatch;
+use super::super::features::STALE_CLIP_MESSAGE;
 use super::super::notify::{
     NotificationCategory, show_category_notification, show_image_process_notification,
     show_process_notification,
@@ -14,7 +15,7 @@ use crate::clip_template::{
     ClipTemplateContext, clip_template_uses_clipboard, clip_template_uses_counter,
     expand_clip_template,
 };
-use crate::config::{AddRegisteredClipError, ResolvedClip};
+use crate::config::{AppConfig, PreparedRegisteredImage, RegisteredClip, ResolvedClip};
 use crate::ipc::OneshotProcessResult;
 use crate::refiner::{
     ClipboardProcessOutcome, HtmlClipboard, ImageClipboard, RefineContext, RefineMode,
@@ -22,8 +23,8 @@ use crate::refiner::{
 };
 use crate::security::{SecretString, secret_from};
 use crate::user_error::{
-    ClipboardWriteContext, UserNotification, registered_clip_register_failure,
-    registered_clip_template_failure, titles,
+    ClipboardWriteContext, UserNotification, registered_clip_load_failure,
+    registered_clip_register_failure, registered_clip_template_failure, titles,
 };
 
 // ======================================================================
@@ -131,6 +132,8 @@ fn should_keep_exclusion<C: TextClipboard>(clipboard: &mut C, state: &Arc<AppSta
 }
 
 /// 手動加工コマンドを処理する
+///
+/// 履歴が有効な場合は加工結果を追加する。除外形式付きの内容は追加しない
 fn handle_process_mode_command<C: TextClipboard + ImageClipboard + HtmlClipboard>(
     clipboard: &mut C,
     state: &Arc<AppState>,
@@ -140,6 +143,9 @@ fn handle_process_mode_command<C: TextClipboard + ImageClipboard + HtmlClipboard
     // 取り消し用テキストと加工対象を同じ読み取りにそろえ、書き戻し前に別のコピーが入れば上書きしない
     let token = clipboard.change_token();
     let keep_exclusion = should_keep_exclusion(clipboard, state);
+    // 履歴からの復元は除外形式を付けないため、除外指定付きの内容は維持の設定にかかわらず残さない
+    let add_history =
+        state.with_config(|c| c.history_enabled) && !clipboard.is_excluded_from_monitoring();
     let pre_text = clipboard.get_text().ok();
     refine_ctx.regex = state.with_config(|c| c.regex.clone());
     let pipeline = [mode];
@@ -167,6 +173,9 @@ fn handle_process_mode_command<C: TextClipboard + ImageClipboard + HtmlClipboard
             state
                 .clipboard_session()
                 .record_processing_success(&processed);
+            if add_history {
+                state.add_to_history(&processed);
+            }
             show_process_notification(state, &pipeline, &processed);
         }
         Ok(ClipboardProcessOutcome::ImageProcessed { width, height }) => {
@@ -340,15 +349,12 @@ fn copy_registered_clip_to_clipboard<C: ImageClipboard + TextClipboard>(
     state: &Arc<AppState>,
     index: usize,
 ) {
-    let (clip, template, counter) = state.with_config(|config| {
-        let entry = config.clips.get(index);
-        (
-            config.resolve_registered_clip(index),
-            entry.is_some_and(|entry| entry.template),
-            entry.map_or(0, |entry| entry.counter),
-        )
-    });
-    match clip {
+    // 画像の復号は時間がかかるため、写しを取って設定のロック外で行う
+    let entry = state.with_config(|config| config.clips.get(index).cloned());
+    let exists = entry.is_some();
+    let template = entry.as_ref().is_some_and(|entry| entry.template);
+    let counter = entry.as_ref().map_or(0, |entry| entry.counter);
+    match entry.as_ref().and_then(RegisteredClip::resolve) {
         Some(ResolvedClip::Text(source)) => {
             let next_counter = counter.saturating_add(1);
             let (text, issued_counter) = if template {
@@ -394,7 +400,12 @@ fn copy_registered_clip_to_clipboard<C: ImageClipboard + TextClipboard>(
             height,
             rgba,
         }) => {
-            if let Err(e) = clipboard.set_image(width, height, rgba) {
+            let written = if state.with_config(|c| c.keep_clipboard_exclusion) {
+                clipboard.set_excluded_image(width, height, rgba)
+            } else {
+                clipboard.set_image(width, height, rgba)
+            };
+            if let Err(e) = written {
                 ClipboardWriteContext::RegisteredClip
                     .notification()
                     .notify_with_debug(&e);
@@ -410,7 +421,11 @@ fn copy_registered_clip_to_clipboard<C: ImageClipboard + TextClipboard>(
                 );
             }
         }
-        None => {}
+        // 古い内容を貼り付けないよう、コピーできなかったことは常に知らせる
+        None if exists => registered_clip_load_failure().notify(),
+        None => {
+            UserNotification::static_message(titles::REGISTERED_CLIP, STALE_CLIP_MESSAGE).notify();
+        }
     }
 }
 
@@ -473,7 +488,11 @@ pub(super) fn register_clip_from_clipboard<C: TextClipboard + ImageClipboard>(
     state: &Arc<AppState>,
 ) {
     if let Ok((width, height, rgba)) = clipboard.get_image() {
-        let outcome = state.with_config_mut(|c| c.add_registered_image(width, height, &rgba));
+        // PNG 変換と暗号化の間も UI が設定を参照できるよう、書き込みロックは追加だけに使う
+        let outcome = state
+            .with_config(AppConfig::ensure_registered_clip_capacity)
+            .and_then(|()| PreparedRegisteredImage::save(width, height, &rgba))
+            .and_then(|image| state.with_config_mut(|c| c.add_prepared_registered_image(image)));
         match outcome {
             Ok(()) => {
                 state.save_config();
@@ -486,13 +505,7 @@ pub(super) fn register_clip_from_clipboard<C: TextClipboard + ImageClipboard>(
                 );
             }
             Err(err) => {
-                let notification = registered_clip_register_failure(err);
-                show_category_notification(
-                    state,
-                    NotificationCategory::RegisteredClip,
-                    notification.title(),
-                    notification.body(),
-                );
+                registered_clip_register_failure(err).notify();
                 refresh_settings_after_register(state);
             }
         }
@@ -524,22 +537,8 @@ pub(super) fn register_clip_from_clipboard<C: TextClipboard + ImageClipboard>(
                 "クリップボードの内容を登録しました",
             );
         }
-        Err(
-            err @ (AddRegisteredClipError::Empty
-            | AddRegisteredClipError::TooLarge
-            | AddRegisteredClipError::LimitReached
-            | AddRegisteredClipError::EncryptFailed),
-        ) => {
-            let notification = registered_clip_register_failure(err);
-            show_category_notification(
-                state,
-                NotificationCategory::RegisteredClip,
-                notification.title(),
-                notification.body(),
-            );
-            refresh_settings_after_register(state);
-        }
-        Err(AddRegisteredClipError::ImageTooLarge | AddRegisteredClipError::ImageInvalid) => {
+        Err(err) => {
+            registered_clip_register_failure(err).notify();
             refresh_settings_after_register(state);
         }
     }

@@ -148,7 +148,12 @@ fn with_parse_failure<'a>(
 ///
 /// 変換できない・変換結果が空か入力と同じ場合は元のテキストを返す
 fn html_to_markdown<'a>(text: &'a str, ctx: &RefineContext) -> Cow<'a, str> {
-    match html::html_to_markdown(text) {
+    let result = if ctx.is_clipboard_html(text) {
+        html::clipboard_html_to_markdown(text)
+    } else {
+        html::html_to_markdown(text)
+    };
+    match result {
         // 非表示要素だけの HTML で空文字列を書き戻さない
         HtmlToMarkdownResult::Converted(markdown) if !markdown.is_empty() && markdown != text => {
             Cow::Owned(markdown)

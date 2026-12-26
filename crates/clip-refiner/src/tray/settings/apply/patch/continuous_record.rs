@@ -78,6 +78,30 @@ mod tests {
         assert!(config_dirty);
     }
 
+    /// 連続記録を無効にするパッチで記録済みのテキストを消去すること
+    #[test]
+    fn continuous_record_disable_patch_clears_records() {
+        let ctx = TrayTestContext::with_config(|c| c.continuous_record_enabled = true);
+        ctx.state().enqueue_continuous_record("secret");
+        let patch = SettingsPatch {
+            continuous_record_enabled: Some(false),
+            ..SettingsPatch::default()
+        };
+        let mut outcome = PatchApplyOutcome::default();
+        let mut config_dirty = false;
+
+        apply_continuous_record_patch(
+            &patch,
+            ctx.state(),
+            ctx.menu(),
+            ctx.worker(),
+            &mut outcome,
+            &mut config_dirty,
+        );
+
+        assert_eq!(ctx.state().clipboard_session().continuous_record_len(), 0);
+    }
+
     /// 同値の連続記録パッチは no-op となるようにすること
     #[test]
     fn continuous_record_enable_noop_when_unchanged() {

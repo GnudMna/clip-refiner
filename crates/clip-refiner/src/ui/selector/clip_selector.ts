@@ -42,6 +42,7 @@ const {
     needsImagePreview,
     imagePreviewToShow,
     keepOnlyImagePreview,
+    differsOnlyInImages,
     resolveTemplateToggle,
     counterResetMessage,
     resolveCounterReset,
@@ -677,8 +678,20 @@ window.focusInput = focusInput as Window['focusInput'];
 
 /**
  * 登録後などに一覧だけ更新する
+ *
+ * サムネイルの完成などプレビューだけの更新では、スクロール位置と削除の確認待ちを保つ
  */
 window.refreshItems = (nextItems: ClipSelectorItem[]) => {
+    const previous = items;
     items = Array.isArray(nextItems) ? nextItems : [];
-    filter();
+    if (!differsOnlyInImages(previous, items)) {
+        filter();
+        return;
+    }
+
+    const query = normalizeQuery(input.value);
+    filtered = items.filter((item) => itemMatches(item, query));
+    const scrollTop = results.scrollTop;
+    renderList(false);
+    results.scrollTop = scrollTop;
 };

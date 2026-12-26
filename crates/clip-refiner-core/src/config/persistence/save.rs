@@ -3,8 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use super::super::atomic_io::write_text_atomically;
 use super::super::paths::{config_file_modified_time, get_config_file_path};
@@ -12,16 +11,10 @@ use super::super::permissions::restrict_private_file_permissions;
 use super::super::registered_clips::{RegisteredClipsSaveOutcome, save_registered_clips};
 use super::super::serialize::config_to_toml;
 use super::super::types::AppConfig;
-use super::load::{backup_corrupted_config, parse_config_toml};
+use super::load::{
+    RESIDENT_READ_ATTEMPTS, backup_corrupted_config, parse_config_toml, read_config_with_retry,
+};
 use crate::error::ConfigError;
-
-// ======================================================================
-// 定数
-// ======================================================================
-/// 保存前に既存の設定ファイルを読む最大試行回数
-const EXISTING_READ_ATTEMPTS: u32 = 4;
-/// 既存の設定ファイルの読み取り再試行までの待ち時間
-const EXISTING_READ_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 // ======================================================================
 // 内容指紋
@@ -166,37 +159,21 @@ impl AppConfig {
 /// # Errors
 /// リトライしても既存ファイルを読み取れなかった場合
 fn read_existing_config(path: &Path) -> Result<Option<String>, ConfigError> {
-    for attempt in 1..=EXISTING_READ_ATTEMPTS {
-        match fs::read_to_string(path) {
-            Ok(text) => return Ok(Some(text)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                tracing::warn!(
-                    "既存の設定ファイルが UTF-8 ではないため、コメントや未知のキーを引き継がずに保存する: {:?}",
-                    e
-                );
-                return Ok(None);
-            }
-            Err(e) if attempt == EXISTING_READ_ATTEMPTS => {
-                tracing::error!(
-                    "既存の設定ファイルを読めないため保存を中止する ({} 回試行): {:?}",
-                    attempt,
-                    e
-                );
-                return Err(ConfigError::Read(e));
-            }
-            Err(e) => {
-                tracing::warn!(
-                    "既存の設定ファイルの読み込みに失敗したため再試行する ({}/{}): {:?}",
-                    attempt,
-                    EXISTING_READ_ATTEMPTS,
-                    e
-                );
-                thread::sleep(EXISTING_READ_RETRY_INTERVAL);
-            }
+    match read_config_with_retry(path, RESIDENT_READ_ATTEMPTS) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            tracing::warn!(
+                "既存の設定ファイルが UTF-8 ではないため、コメントや未知のキーを引き継がずに保存する: {:?}",
+                e
+            );
+            Ok(None)
+        }
+        Err(e) => {
+            tracing::error!("既存の設定ファイルを読めないため保存を中止する: {:?}", e);
+            Err(ConfigError::Read(e))
         }
     }
-    Ok(None)
 }
 
 /// 解析できない既存の設定ファイルを、上書きされる前に `config.toml.bak` へ退避する

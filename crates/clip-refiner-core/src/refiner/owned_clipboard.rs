@@ -38,12 +38,18 @@ impl OwnedClipboard {
     }
 
     /// 画像と仮想ファイルを載せる。提供スレッドは最初の書き込みで起動する
-    fn write_image_file(&mut self, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {
+    fn write_image_file(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        excluded: bool,
+    ) -> std::io::Result<()> {
         let host = match self.image_files.take() {
             Some(host) => host,
             None => ImageFileHost::start()?,
         };
-        host.write(width, height, rgba)?;
+        host.write(width, height, rgba, excluded)?;
         // 失敗したスレッドは使い続けず、次の書き込みで起動し直す
         self.image_files = Some(host);
         Ok(())
@@ -92,13 +98,41 @@ impl ImageClipboard for OwnedClipboard {
         height: u32,
         rgba: Vec<u8>,
     ) -> Result<(), ClipboardIoError> {
-        match self.write_image_file(width, height, &rgba) {
+        match self.write_image_file(width, height, &rgba, false) {
             Ok(()) => Ok(()),
             Err(e) => {
                 tracing::warn!("画像をファイルとして貼り付けられる形で書き込めませんでした: {e}");
                 ImageClipboard::set_image(&mut self.inner, width, height, rgba)
             }
         }
+    }
+
+    fn set_excluded_image(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        ImageClipboard::set_excluded_image(&mut self.inner, width, height, rgba)
+    }
+
+    fn set_excluded_image_as_file(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        match self.write_image_file(width, height, &rgba, true) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                tracing::warn!("画像をファイルとして貼り付けられる形で書き込めませんでした: {e}");
+                ImageClipboard::set_excluded_image(&mut self.inner, width, height, rgba)
+            }
+        }
+    }
+
+    fn has_excel_format(&mut self) -> bool {
+        ImageClipboard::has_excel_format(&mut self.inner)
     }
 }
 
@@ -109,6 +143,10 @@ impl HtmlClipboard for OwnedClipboard {
 
     fn set_html(&mut self, html: String, alt_text: String) -> Result<(), ClipboardIoError> {
         HtmlClipboard::set_html(&mut self.inner, html, alt_text)
+    }
+
+    fn has_rich_format(&mut self) -> bool {
+        HtmlClipboard::has_rich_format(&mut self.inner)
     }
 
     fn set_excluded_html(

@@ -206,9 +206,22 @@ pub fn registered_clip_register_failure(err: AddRegisteredClipError) -> UserNoti
         AddRegisteredClipError::LimitReached => "登録件数の上限に達しています",
         AddRegisteredClipError::ImageTooLarge => "画像が大きすぎるため登録できません",
         AddRegisteredClipError::ImageInvalid => "画像の形式が不正なため登録できません",
+        AddRegisteredClipError::ImageSaveFailed => "画像の保存に失敗したため登録できません",
         AddRegisteredClipError::EncryptFailed => "登録クリップの暗号化に失敗しました",
     };
     UserNotification::static_message(titles::REGISTERED_CLIP, body)
+}
+
+/// 登録クリップの本文・画像を読み込めずコピーできないときの通知を返す
+///
+/// # Returns
+/// * `UserNotification` - クリップボードが変わっていない旨を含む案内
+#[must_use]
+pub fn registered_clip_load_failure() -> UserNotification {
+    UserNotification::static_message(
+        titles::REGISTERED_CLIP,
+        "登録クリップを読み込めないためコピーできませんでした。クリップボードは変更していません",
+    )
 }
 
 /// 登録クリップのテンプレート展開失敗をユーザー通知へ変換する
@@ -521,6 +534,14 @@ mod tests {
             notification.body(),
             "クリップボードが空のため登録できません"
         );
+    }
+
+    /// 読み込み失敗の通知はクリップボードが変わっていないことを伝えること
+    #[test]
+    fn registered_clip_load_failure_mentions_unchanged_clipboard() {
+        let notification = registered_clip_load_failure();
+        assert_eq!(notification.title(), titles::REGISTERED_CLIP);
+        assert!(notification.body().contains("変更していません"));
     }
 
     /// ワンショット IPC 起動失敗通知が監視継続と再起動を案内するようにすること

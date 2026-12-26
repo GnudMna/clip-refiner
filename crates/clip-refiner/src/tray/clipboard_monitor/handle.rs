@@ -25,7 +25,9 @@ pub(crate) enum ClipboardObserveResult {
     /// 観測のみ (連続記録・スキップ・変更なし)
     Observed,
     /// 加工によりクリップボードを書き換えた
-    ClipboardWritten,
+    ///
+    /// 値は書き戻し直後の変更トークン。取得できない環境では `None`
+    ClipboardWritten(Option<u64>),
 }
 
 /// クリップボード変更を検知した経路
@@ -46,21 +48,22 @@ pub(crate) enum ClipboardTrigger {
 ///
 /// 世代更新とコピーが同じタイミングで重なった場合、トークンだけ進んで
 /// キューへ積まれないことがあるため、未観測の新規コピーのみ積む
+/// 前回の再同期で連続記録が無効だった場合は、有効化前のコピーのため積まない
 ///
 /// # Arguments
 /// * `state` - アプリケーションの共有状態
 /// * `text` - 再同期時に読み取ったクリップボード本文
 /// * `token_changed` - 前回トークンから変化した場合は `true`
 /// * `already_seen` - 再同期前に既に観測済みの本文だった場合は `true`
-/// * `initial_sync` - 監視開始直後の初回同期の場合は `true`
+/// * `was_recording` - 前回の再同期の時点で連続記録が有効だった場合は `true` (初回同期は `false`)
 pub(crate) fn recover_continuous_record_on_reset(
     state: &Arc<AppState>,
     text: &str,
     token_changed: bool,
     already_seen: bool,
-    initial_sync: bool,
+    was_recording: bool,
 ) {
-    if initial_sync
+    if !was_recording
         || !token_changed
         || already_seen
         || !state.with_config(|c| c.continuous_record_enabled)
@@ -125,6 +128,13 @@ pub(crate) fn handle_clipboard_update<C: TextClipboard + ImageClipboard + HtmlCl
         Err(_) if snap.produces_image() => String::new(),
         Err(_) => return ClipboardObserveResult::ReadFailed,
     };
+
+    // 除外判定の後に別のコピーが入った場合、読んだ本文は判定対象と異なるため扱わない
+    // 加工結果が変更なしだと書き戻し前の照合を通らないため、ここで確認する
+    if token.is_some() && clipboard.change_token() != token {
+        crate::log_debug!("読み取り中にクリップボードが更新されたため加工をスキップ");
+        return ClipboardObserveResult::Observed;
+    }
 
     if text.is_empty() {
         // 登録クリップのコピーや手動加工など、自身が書き込んだ画像は加工しない
@@ -195,7 +205,7 @@ pub(crate) fn handle_clipboard_update<C: TextClipboard + ImageClipboard + HtmlCl
     }
 
     if updated {
-        ClipboardObserveResult::ClipboardWritten
+        ClipboardObserveResult::ClipboardWritten(observed.token())
     } else {
         ClipboardObserveResult::Observed
     }
@@ -294,13 +304,14 @@ pub(crate) fn record_clipboard_outcome(
             state.clipboard_session().record_image_written();
             true
         }
-        // パース失敗は加工されなかった入力として、変更なしと同じく履歴に残す
+        // パース失敗と無効な正規表現は加工されなかった入力として、変更なしと同じく履歴に残す
         Ok(ClipboardProcessOutcome::Unchanged)
         | Err(
             ClipboardProcessError::ReadFailed(_)
             | ClipboardProcessError::WriteFailed(_)
             | ClipboardProcessError::NoImage
-            | ClipboardProcessError::ParseFailed(_),
+            | ClipboardProcessError::ParseFailed(_)
+            | ClipboardProcessError::InvalidRegex,
         ) => {
             state
                 .clipboard_session()
@@ -495,6 +506,23 @@ mod tests {
         );
     }
 
+    /// 無効な正規表現は変更なしと同じく観測を記録し履歴に追加すること
+    #[test]
+    fn record_outcome_invalid_regex_observes_and_adds_history() {
+        let state = Arc::new(crate::tray::state::test_app_state());
+        let snap = test_snapshot(vec![RefineMode::RegexReplace], true, false);
+        let outcome = Err(ClipboardProcessError::InvalidRegex);
+
+        assert!(!record_clipboard_outcome(
+            &state, &snap, &outcome, "text", None
+        ));
+
+        assert_eq!(
+            state.clipboard_session().history_texts(),
+            vec!["text".to_string()]
+        );
+    }
+
     /// 画像だけのコピーを画像加工した場合は、空文字の取り消し用エントリを残さないこと
     #[test]
     fn record_outcome_image_without_text_keeps_no_undo_entry() {
@@ -579,6 +607,29 @@ mod tests {
         assert!(!ps.matches_last_written("public"));
     }
 
+    /// 除外判定の後に監視除外指定付きのコピーが入り、加工結果が変更なしでも履歴に残さないこと
+    #[test]
+    fn handle_update_skips_unchanged_excluded_copy_made_after_check() {
+        let state = Arc::new(crate::tray::state::test_app_state());
+        let snap = test_snapshot(vec![RefineMode::Trim], true, false);
+        let mut clipboard = InMemoryTextClipboard::with_text("public")
+            .with_external_copy_after_read("secret", true);
+
+        let result = handle_clipboard_update(
+            &mut clipboard,
+            &state,
+            &snap,
+            ClipboardTrigger::Event,
+            &RefineContext::default(),
+        );
+
+        assert_eq!(result, ClipboardObserveResult::Observed);
+        assert_eq!(
+            state.clipboard_session().history_texts(),
+            Vec::<String>::new()
+        );
+    }
+
     /// 読み取り後に別のコピーが入った場合、加工結果で上書きしないようにすること
     #[test]
     fn handle_update_does_not_overwrite_copy_made_after_read() {
@@ -606,7 +657,11 @@ mod tests {
             ClipboardTrigger::Event,
             &RefineContext::default(),
         );
-        assert_eq!(result, ClipboardObserveResult::ClipboardWritten);
+        // 返すトークンは、書き戻し直後のもの
+        assert_eq!(
+            result,
+            ClipboardObserveResult::ClipboardWritten(clipboard.change_token())
+        );
         assert_eq!(clipboard.text(), "second");
     }
 
@@ -646,7 +701,10 @@ mod tests {
             &RefineContext::default(),
         );
 
-        assert_eq!(result, ClipboardObserveResult::ClipboardWritten);
+        assert_eq!(
+            result,
+            ClipboardObserveResult::ClipboardWritten(clipboard.change_token())
+        );
         assert_eq!(clipboard.written_image_size(), Some((1, 1)));
     }
 
@@ -772,7 +830,7 @@ mod tests {
             .clipboard_session()
             .record_clipboard_observed("existing");
 
-        recover_continuous_record_on_reset(&state, "existing", true, true, false);
+        recover_continuous_record_on_reset(&state, "existing", true, true, true);
 
         assert_eq!(
             state.clipboard_session().continuous_record_texts(),
@@ -780,13 +838,13 @@ mod tests {
         );
     }
 
-    /// 監視開始直後の初回同期では既存クリップボードを記録しないようにすること
+    /// 前回の再同期で無効だった場合 (初回同期を含む) は既存クリップボードを記録しないようにすること
     #[test]
-    fn recover_continuous_record_skips_initial_sync() {
+    fn recover_continuous_record_skips_when_not_recording() {
         let state = Arc::new(crate::tray::state::test_app_state());
         state.with_config_mut(|c| c.continuous_record_enabled = true);
 
-        recover_continuous_record_on_reset(&state, "startup", true, false, true);
+        recover_continuous_record_on_reset(&state, "startup", true, false, false);
 
         assert_eq!(
             state.clipboard_session().continuous_record_texts(),
@@ -800,7 +858,7 @@ mod tests {
         let state = Arc::new(crate::tray::state::test_app_state());
         state.with_config_mut(|c| c.continuous_record_enabled = true);
 
-        recover_continuous_record_on_reset(&state, "fresh-copy", true, false, false);
+        recover_continuous_record_on_reset(&state, "fresh-copy", true, false, true);
 
         assert_eq!(
             state.clipboard_session().continuous_record_texts(),

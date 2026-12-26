@@ -12,7 +12,8 @@ use crate::security::is_within_parser_limit;
 /// `Markdown` を `HTML` へ変換する
 ///
 /// 入力されたMarkdownテキストを解析し、HTML形式の文字列に変換する
-/// テーブル、脚注、取り消し線、タスクリスト、スマートパンクチュエーションなどの拡張機能をサポートしている
+/// テーブル、脚注、取り消し線、タスクリストの拡張機能をサポートしている
+/// `--dry-run` や `"` などの記号は置き換えない (スマートパンクチュエーションは無効)
 ///
 /// # Arguments
 /// * `text` - 変換対象のMarkdownテキスト
@@ -30,7 +31,6 @@ pub fn markdown_to_html(text: &str) -> Cow<'_, str> {
     options.insert(Options::ENABLE_FOOTNOTES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
-    options.insert(Options::ENABLE_SMART_PUNCTUATION);
 
     let parser = Parser::new_ext(text, options);
     let mut html_output = String::new();
@@ -451,11 +451,10 @@ fn table_rows_to_tsv(rows: &[Vec<String>], eol: &str) -> Option<String> {
 
 /// パイプ区切りのテーブル行をセルに分割する
 ///
-/// `\|` はエスケープとして `|` に戻す。GFM と同じく、インラインコード内の `|` も区切りとみなす
+/// 行頭・行末の区切りの `|` はセルに含めない。`\|` はエスケープとして `|` に戻す。GFM と同じく、インラインコード内の `|` も区切りとみなす
 fn split_table_row(line: &str) -> Vec<String> {
     let line = line.trim();
     let line = line.strip_prefix('|').unwrap_or(line);
-    let line = line.strip_suffix('|').unwrap_or(line);
 
     let chars: Vec<char> = line.chars().collect();
     let mut cells = Vec::new();
@@ -463,15 +462,19 @@ fn split_table_row(line: &str) -> Vec<String> {
     let mut i = 0;
 
     while let Some(&ch) = chars.get(i) {
-        if ch == '\\' && backslash_run_before_pipe(&chars[i..]).is_some() {
-            // `|` 直前のバックスラッシュ列: 奇数個なら `|` はエスケープ済み、偶数個なら区切り
-            let run = backslash_run_before_pipe(&chars[i..]).unwrap_or(0);
-            current.extend(std::iter::repeat_n('\\', run / 2));
-            if run % 2 == 1 {
-                current.push('|');
-                i += run + 1;
+        if ch == '\\' {
+            // 連続するバックスラッシュはまとめて読み進める (1 文字ごとに数え直して二乗の時間になるのを防ぐ)
+            let run = chars[i..].iter().take_while(|&&c| c == '\\').count();
+            i += run;
+            if chars.get(i) == Some(&'|') {
+                // `|` 直前のバックスラッシュ列: 奇数個なら `|` はエスケープ済み、偶数個なら区切り
+                current.extend(std::iter::repeat_n('\\', run / 2));
+                if run % 2 == 1 {
+                    current.push('|');
+                    i += 1;
+                }
             } else {
-                i += run;
+                current.extend(std::iter::repeat_n('\\', run));
             }
         } else if ch == '|' {
             cells.push(std::mem::take(&mut current));
@@ -481,15 +484,12 @@ fn split_table_row(line: &str) -> Vec<String> {
             i += 1;
         }
     }
-    cells.push(current);
+    // 行末の区切りの後の空文字列はセルにしない。行末の `\|` は区切りではないため、走査前には取り除かない
+    if !current.is_empty() || cells.is_empty() {
+        cells.push(current);
+    }
 
     cells
-}
-
-/// 先頭から連続するバックスラッシュの直後が `|` なら、その連続数を返す
-fn backslash_run_before_pipe(chars: &[char]) -> Option<usize> {
-    let run = chars.iter().take_while(|&&ch| ch == '\\').count();
-    (chars.get(run) == Some(&'|')).then_some(run)
 }
 
 /// 区切り行 (`|---|`, `|:---:|` など) かどうかを判定する

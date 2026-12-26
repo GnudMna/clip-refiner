@@ -29,6 +29,7 @@ pub(crate) fn toggle_continuous_record(
 
 /// 連続記録の有効・無効を設定し、メニュー表示と監視状態へ反映する
 ///
+/// 無効にするときは記録済みの連続記録を消去する
 /// 有効にするときに自動変換が有効なら、後から有効にした連続記録を優先して自動変換を無効にし、
 /// その旨を通知する (切替通知を兼ねる)。`source` を渡した場合は、それ以外の切替も通知する
 /// 設定ファイルへの保存は呼び出し側で行う
@@ -63,6 +64,8 @@ pub(crate) fn set_continuous_record_enabled(
         state
             .clipboard_session()
             .with_processed_state(|ps| ps.last_written = None);
+    } else {
+        state.clipboard_session().clear_continuous_record();
     }
     bump_monitor_generation(state);
     if let Err(err) = menu.refresh_continuous_record(state) {

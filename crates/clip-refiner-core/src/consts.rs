@@ -124,6 +124,11 @@ pub const MAX_TABLE_CELLS: usize = 2_000_000;
 /// 変換器は DOM を再帰でたどるため、深い入れ子によるスタック枯渇を防ぐ
 pub const MAX_HTML_NESTING_DEPTH: usize = 256;
 
+/// YAML→JSON 変換で許容するマッピング・配列の入れ子の最大深さ
+///
+/// `serde_norway` の再帰の上限と同じ値。深い入れ子は読み終えるまでに深さの二乗の時間がかかるため、先に弾く
+pub const MAX_YAML_NESTING_DEPTH: usize = 128;
+
 /// 機密情報と判定した場合の通知・メニュー・プレビュー表示用ラベル
 ///
 /// 表示置換のみ。クリップボード本体や履歴復元・登録クリップコピー時の本文は書き換えない

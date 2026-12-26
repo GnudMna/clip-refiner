@@ -143,6 +143,7 @@ pub(crate) fn set_auto_refine_enabled(
         (changed, continuous_record_disabled)
     });
     if continuous_record_disabled {
+        state.clipboard_session().clear_continuous_record();
         menu.continuous_record.enabled_item.set_checked(false);
         if let Err(err) = menu.refresh_continuous_record(state) {
             dispatch::log_menu_operation_error("連続記録メニューの更新", err);

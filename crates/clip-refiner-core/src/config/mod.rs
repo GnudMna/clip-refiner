@@ -55,8 +55,9 @@ pub use registered_clips::RegisteredClipsSaveOutcome;
 #[cfg(feature = "config")]
 pub use types::{
     AddRegisteredClipError, AppConfig, FavoriteMoveDirection, FavoriteToggleResult, HotkeyFix,
-    HotkeyFixKind, HotkeySettings, MonitorMode, NotificationSettings, RegisteredClip, ResolvedClip,
-    SelectorWebviewRetention, UpdateRegisteredClipError, format_hotkey_fixes_message,
+    HotkeyFixKind, HotkeySettings, MonitorMode, NotificationSettings, PreparedRegisteredImage,
+    RegisteredClip, ResolvedClip, SelectorWebviewRetention, UpdateRegisteredClipError,
+    format_hotkey_fixes_message,
 };
 #[cfg(feature = "config")]
 pub use unknown_keys::format_unknown_config_keys_message;
@@ -217,6 +218,25 @@ interval_ms = 500
         assert_eq!(prepared.version, consts::CONFIG_VERSION);
         assert_eq!(prepared.mode, RefineMode::Trim);
         assert_eq!(prepared.interval_ms, 500);
+    }
+
+    /// `mode` と `interval_ms` を省略した TOML は、その項目だけを既定値にして他の項目を保持すること
+    #[test]
+    fn omitted_mode_and_interval_keep_other_values() {
+        let defaults = AppConfig::default();
+
+        // 片方ずつ省略しても、指定した側の値は残る
+        let config: AppConfig =
+            toml::from_str("interval_ms = 500\nhistory_enabled = true\n").expect("mode の省略");
+        assert_eq!(config.mode, defaults.mode);
+        assert_eq!(config.interval_ms, 500);
+        assert!(config.history_enabled);
+
+        let config: AppConfig = toml::from_str("mode = \"Trim\"\nhistory_enabled = true\n")
+            .expect("interval_ms の省略");
+        assert_eq!(config.mode, RefineMode::Trim);
+        assert_eq!(config.interval_ms, defaults.interval_ms);
+        assert!(config.history_enabled);
     }
 
     /// 現行 version の TOML は移行せず、`pipeline` など既存項目を保持すること
@@ -428,6 +448,65 @@ history_enabled = true
                 .update_registered_clip(1, "", "changed")
                 .expect("update");
             assert_ne!(config.clips[1].identity_token(), tokens[0]);
+        });
+    }
+
+    /// 画像の保存失敗は形式不正と区別し、登録を追加しないこと
+    ///
+    /// 保存先ディレクトリの位置にファイルを置いて書き込み失敗を再現する
+    #[test]
+    fn test_add_registered_image_reports_save_failure() {
+        crate::test_helpers::with_temp_config_dir(|| {
+            let dir = get_config_dir().expect("dir");
+            std::fs::create_dir_all(&dir).expect("create");
+            std::fs::write(dir.join("registered-images"), b"file").expect("write");
+            let mut config = AppConfig::default();
+
+            assert_eq!(
+                config.add_registered_image(1, 1, &[0, 0, 0, 255]),
+                Err(AddRegisteredClipError::ImageSaveFailed)
+            );
+            // 画素数が合わない場合は形式不正のまま
+            assert_eq!(
+                config.add_registered_image(2, 2, &[0; 4]),
+                Err(AddRegisteredClipError::ImageInvalid)
+            );
+            assert_eq!(config.clips.len(), 0);
+        });
+    }
+
+    /// 保存済みの登録画像は追加時に寸法のラベルを持ち、追加せず破棄した場合はファイルを残さないこと
+    #[test]
+    fn test_prepared_registered_image_cleans_up_unused_file() {
+        use super::{AddRegisteredClipError, PreparedRegisteredImage};
+
+        crate::test_helpers::with_temp_config_dir(|| {
+            let dir = get_config_dir().expect("dir").join("registered-images");
+            let file_count = || std::fs::read_dir(&dir).expect("read_dir").count();
+            let prepare = || PreparedRegisteredImage::save(1, 1, &[0, 0, 0, 255]).expect("save");
+            let mut config = AppConfig::default();
+
+            // 追加せず破棄した場合
+            drop(prepare());
+            assert_eq!(file_count(), 0);
+
+            // 追加した場合はファイルを残す
+            config
+                .add_prepared_registered_image(prepare())
+                .expect("add");
+            assert_eq!(config.clips[0].label, "[画像] 1×1");
+            assert_eq!(file_count(), 1);
+
+            // 保存後に件数上限へ達していた場合
+            let prepared = prepare();
+            while config.clips.len() < consts::MAX_REGISTERED_CLIPS {
+                config.add_registered_clip("x").expect("add");
+            }
+            assert_eq!(
+                config.add_prepared_registered_image(prepared),
+                Err(AddRegisteredClipError::LimitReached)
+            );
+            assert_eq!(file_count(), 1);
         });
     }
 

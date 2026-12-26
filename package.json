@@ -2,7 +2,7 @@
   "name": "clip-refiner",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=26",
     "pnpm": ">=12"
@@ -26,18 +26,18 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-no-unsanitized": "^4.1.5",
     "jiti": "^2.7.0",
-    "knip": "^6.55.0",
+    "knip": "^6.58.0",
     "markdownlint": "^0.42.2",
-    "markdownlint-cli2": "^0.24.2",
-    "prettier": "^3.10.2",
+    "markdownlint-cli2": "^0.25.0",
+    "prettier": "^3.10.3",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0"
+    "typescript-eslint": "^8.77.0"
   }
 }

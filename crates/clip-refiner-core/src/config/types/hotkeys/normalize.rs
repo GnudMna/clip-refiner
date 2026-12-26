@@ -11,6 +11,7 @@ use crate::hotkey_binding::{ParsedHotkey, parse_hotkey_binding};
 impl HotkeySettings {
     /// 不正なホットキー文字列をデフォルト値へ置き換える
     ///
+    /// 空文字 (空白のみを含む) は意図的な無効化として空文字のまま維持する
     /// お気に入りスロットの正規化 (上限超過の切り捨て・不正値の無効化) と重複解消もあわせて実行する
     ///
     /// # Arguments
@@ -291,6 +292,10 @@ fn dedupe_fixed_field(
 /// * `label` - ホットキー設定のラベル
 /// * `fixes` - 実施した修正の追記先
 fn fix_hotkey_field(field: &mut String, default: &str, label: &str, fixes: &mut Vec<HotkeyFix>) {
+    if field.trim().is_empty() {
+        field.clear();
+        return;
+    }
     if parse_hotkey_binding(field).is_err() {
         tracing::warn!(
             "ホットキー設定 '{label}' が無効なためデフォルト '{default}' に置き換える (指定値: '{field}')"

@@ -14,4 +14,6 @@ pub(crate) mod webview2;
 
 mod notify;
 
-pub use notify::{init_notifications, show_notification};
+#[cfg(any(test, feature = "test-helpers"))]
+pub use notify::capture_notifications;
+pub use notify::{init_notifications, show_notification, suppress_notifications};

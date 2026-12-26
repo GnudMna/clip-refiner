@@ -330,6 +330,69 @@ fn test_yaml_to_json_keeps_negative_zero() {
     }
 }
 
+/// 入れ子が上限を超える YAML だけを、理由付きで変換しないこと
+#[test]
+fn test_yaml_to_json_nesting_limit() {
+    let flow_map = |depth: usize| format!("{}1{}", "{a: ".repeat(depth), "}".repeat(depth));
+    let flow_seq = |depth: usize| format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+    let block_seq = |depth: usize| format!("{}1", "- ".repeat(depth));
+    for make in [&flow_map as &dyn Fn(usize) -> String, &flow_seq, &block_seq] {
+        // 上限ちょうどは変換する
+        let input = make(MAX_YAML_NESTING_DEPTH);
+        assert!(super::yaml_to_json(&input).is_ok(), "{input}");
+        let input = make(MAX_YAML_NESTING_DEPTH + 1);
+        assert_eq!(
+            super::yaml_to_json(&input),
+            Err(ParseFailure::YamlNestingTooDeep),
+            "{input}"
+        );
+    }
+    // 2 つ目以降のドキュメントも検査する
+    let input = format!("a: 1\n---\n{}", flow_seq(MAX_YAML_NESTING_DEPTH + 1));
+    assert_eq!(
+        super::yaml_to_json(&input),
+        Err(ParseFailure::YamlNestingTooDeep)
+    );
+    // 通知の上限値を定数とそろえる
+    assert!(
+        ParseFailure::YamlNestingTooDeep
+            .user_message()
+            .contains(&format!("({MAX_YAML_NESTING_DEPTH} 階層)"))
+    );
+}
+
+/// 文字列の中の括弧や、並んでいるだけの括弧は入れ子に数えないこと
+#[test]
+fn test_yaml_to_json_nesting_ignores_non_nested_brackets() {
+    let run = "[{".repeat(MAX_YAML_NESTING_DEPTH);
+    let siblings = "- [{}]\n".repeat(MAX_YAML_NESTING_DEPTH * 2);
+    for input in [
+        format!("a: '{run}'\n"),
+        format!("a: \"{run}\"\n"),
+        format!("a: x{run}\n"),
+        format!("a: 1 # {run}\n"),
+        format!("a: |\n  {run}\n  {run}\nb: 1\n"),
+        siblings,
+    ] {
+        assert!(super::yaml_to_json(&input).is_ok(), "{input}");
+    }
+}
+
+/// 極端に深い入れ子の YAML でも短時間で終わること
+#[test]
+fn test_yaml_to_json_deep_nesting_is_fast() {
+    let start = std::time::Instant::now();
+    for unit in ["{\"a\":", "{a: ", "[", "- ", "? "] {
+        let input = unit.repeat(crate::consts::MAX_PARSER_INPUT_BYTES / unit.len());
+        assert_eq!(
+            super::yaml_to_json(&input),
+            Err(ParseFailure::YamlNestingTooDeep),
+            "{unit}"
+        );
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}
+
 /// パーサ上限超過の入力は JSON 変換をスキップすること
 #[test]
 fn test_yaml_to_json_skips_oversized_input() {

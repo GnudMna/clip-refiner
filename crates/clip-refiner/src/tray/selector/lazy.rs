@@ -7,7 +7,9 @@ use tao::event_loop::EventLoopWindowTarget;
 use tao::window::{Window, WindowId};
 
 use super::retention::RetainedSelector;
-use super::window::{WebSelectorWindow, build_hidden_selector_window};
+use super::window::{
+    WebSelectorWindow, WindowVerticalAlign, build_hidden_selector_window, position_window_at_cursor,
+};
 use crate::tray::state::AppEvent;
 
 // ======================================================================
@@ -78,7 +80,8 @@ impl LazySelector {
 
     /// `WebView` を (必要なら生成して) 表示し、スクリプトを実行する
     ///
-    /// 表示を試みた時点で `DisposeAfterIdle` の期限はリセットする
+    /// 表示を試みた時点で `DisposeAfterIdle` の期限はリセットする。
+    /// 位置は表示のたびに、マウスカーソルのあるモニターの水平中央・上寄りへ合わせる
     ///
     /// # Arguments
     /// * `event_loop` - 遅延生成用のイベントループ
@@ -98,6 +101,7 @@ impl LazySelector {
         self.idle_hidden_at.set(None);
         self.ensure_created(event_loop, title, build)?;
         if let Some(inner) = self.inner.borrow().as_ref() {
+            position_window_at_cursor(inner.window(), WindowVerticalAlign::UpperThird);
             inner.show_with_script(script);
         }
         Ok(())

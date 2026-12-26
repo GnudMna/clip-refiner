@@ -108,6 +108,48 @@ pub trait ImageClipboard {
     ) -> Result<(), ClipboardIoError> {
         self.set_image(width, height, rgba)
     }
+
+    /// `set_image` と同じ内容を、履歴・クラウド同期・監視から除外する形式付きで書き込む
+    ///
+    /// 既定実装は除外形式を付けず `set_image` と同じ
+    ///
+    /// # Errors
+    /// クリップボードへの書き込みに失敗した場合
+    fn set_excluded_image(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        self.set_image(width, height, rgba)
+    }
+
+    /// `set_image_as_file` と同じ内容を、履歴・クラウド同期・監視から除外する形式付きで書き込む
+    ///
+    /// 既定実装はファイルを載せず `set_excluded_image` と同じ
+    ///
+    /// # Errors
+    /// ビットマップの書き込みに失敗した場合。仮想ファイルを載せられなくてもビットマップは書き込み、エラーにしない
+    fn set_excluded_image_as_file(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        self.set_excluded_image(width, height, rgba)
+    }
+
+    /// Excel 固有の形式 (BIFF・XML Spreadsheet) がクリップボードにあるか判定する
+    ///
+    /// 描画ビットマップの到着を待つかどうかの判断に使う
+    /// 別のクリップボードを包む実装は、包んだ側の判定を返す
+    ///
+    /// # Arguments
+    /// * `self` - 判定対象のクリップボード
+    ///
+    /// # Returns
+    /// * `bool` - Excel 固有の形式が載っている場合は `true`
+    fn has_excel_format(&mut self) -> bool;
 }
 
 /// HTML 形式 (`CF_HTML`) のクリップボード読み書き
@@ -134,19 +176,15 @@ pub trait HtmlClipboard {
 
     /// テキスト以外の書式 (HTML 形式・RTF など) がクリップボードにあるか判定する
     ///
-    /// 既定実装は HTML 形式の有無だけを見る。読み取りに失敗した場合は無いものとして扱う
+    /// HTML を持たない RTF だけのコピーも対象のため、`get_html` では代用できない
+    /// 別のクリップボードを包む実装は、包んだ側の判定を返す
     ///
     /// # Arguments
     /// * `self` - 判定対象のクリップボード
     ///
     /// # Returns
     /// * `bool` - 書式が載っている場合は `true`
-    fn has_rich_format(&mut self) -> bool {
-        self.get_html()
-            .ok()
-            .flatten()
-            .is_some_and(|html| !html.trim().is_empty())
-    }
+    fn has_rich_format(&mut self) -> bool;
 
     /// `set_html` と同じ内容を、履歴・クラウド同期・監視から除外する形式付きで書き込む
     ///
@@ -170,6 +208,21 @@ const RICH_FORMAT_NAMES: [&str; 3] = [
     "Rich Text Format",
     "Rich Text Format Without Objects",
 ];
+
+/// Excel のセルのコピーが載せるクリップボード形式の登録名
+#[cfg(feature = "clipboard")]
+const EXCEL_FORMAT_NAMES: [&str; 4] = ["Biff12", "Biff8", "Biff5", "XML Spreadsheet"];
+
+/// 指定した登録名の形式のいずれかがクリップボードにあるか判定する
+///
+/// 存在確認は `OpenClipboard` を伴わない
+#[cfg(feature = "clipboard")]
+fn any_format_available(names: &[&str]) -> bool {
+    names.iter().any(|name| {
+        clipboard_win::register_format(name)
+            .is_some_and(|format| clipboard_win::is_format_avail(format.get()))
+    })
+}
 
 #[cfg(feature = "clipboard")]
 impl TextClipboard for arboard::Clipboard {
@@ -225,6 +278,21 @@ impl ImageClipboard for arboard::Clipboard {
         )
         .map_err(|e| ClipboardIoError::WriteFailed(e.to_string()))
     }
+
+    // arboard は画像の書き込みで除外指定を無視するため、自前で書き込む
+    fn set_excluded_image(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), ClipboardIoError> {
+        crate::native::clipboard_file::write_excluded_image(width, height, &rgba)
+            .map_err(|e| ClipboardIoError::WriteFailed(e.to_string()))
+    }
+
+    fn has_excel_format(&mut self) -> bool {
+        any_format_available(&EXCEL_FORMAT_NAMES)
+    }
 }
 
 #[cfg(feature = "clipboard")]
@@ -249,11 +317,7 @@ impl HtmlClipboard for arboard::Clipboard {
     }
 
     fn has_rich_format(&mut self) -> bool {
-        // 存在確認は `OpenClipboard` を伴わない
-        RICH_FORMAT_NAMES.iter().any(|name| {
-            clipboard_win::register_format(name)
-                .is_some_and(|format| clipboard_win::is_format_avail(format.get()))
-        })
+        any_format_available(&RICH_FORMAT_NAMES)
     }
 
     fn set_excluded_html(

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::tray::selector::request_clip_thumbnails;
 use crate::tray::settings::SettingsWindow;
 use crate::tray::settings::snapshot::SettingsSnapshot;
 use crate::tray::state::AppState;
@@ -66,10 +67,12 @@ pub(crate) fn refresh_settings_window_scoped(
         SettingsRefreshScope::Full => {
             let snapshot = state.with_config(SettingsSnapshot::from_config);
             settings.load_snapshot_with_options(&snapshot.to_json(), force, external_sync);
+            request_clip_thumbnails(state);
         }
         SettingsRefreshScope::Clips => {
             let clips_json = state.with_config(SettingsSnapshot::clips_json);
             settings.update_clips(&clips_json);
+            request_clip_thumbnails(state);
         }
         SettingsRefreshScope::FavoritesAndShortcuts => {
             let json = state.with_config(SettingsSnapshot::favorites_and_shortcuts_json);

@@ -7,6 +7,7 @@ use super::mode::RefineMode;
 use super::parse_failure::ParseFailure;
 use super::pipeline::{apply_text_pipeline, split_pipeline};
 use super::text_clipboard::{ClipboardIoError, HtmlClipboard, ImageClipboard, TextClipboard};
+use super::transform::html::{contains_tag, decode_tagless_fragment};
 use super::transform::markdown::markdown_to_rich_text_html;
 use crate::consts::{
     MAX_BASE64_IMAGE_DIMENSION, MAX_BASE64_IMAGE_PIXELS, MAX_CLIPBOARD_TEXT_BYTES,
@@ -18,9 +19,6 @@ use crate::security::{format_mib, is_within_clipboard_limit, is_within_parser_li
 // 定数
 // ======================================================================
 /// Excel コピー時に描画ビットマップの到着を待つ最大試行回数
-#[cfg(test)]
-const EXCEL_IMAGE_RETRY_ATTEMPTS: u32 = 1;
-#[cfg(not(test))]
 const EXCEL_IMAGE_RETRY_ATTEMPTS: u32 = 12;
 
 /// 描画ビットマップ待機のリトライ間隔
@@ -52,6 +50,9 @@ pub enum ClipboardProcessError {
     /// 正規表現マッチが制限時間を超過した
     #[error("正規表現の実行が制限時間を超えました")]
     RegexTimedOut,
+    /// 正規表現パターンが構文エラーか長さ上限超過でコンパイルできない
+    #[error("正規表現パターンが無効です")]
+    InvalidRegex,
     /// JSON / YAML / Markdown パーサー入力が上限を超えている
     #[error("テキストがパーサー上限を超えています")]
     ParserInputTooLarge,
@@ -95,6 +96,9 @@ impl ClipboardProcessError {
                 "正規表現の実行が制限時間 ({} 秒) を超えたため、元のテキストを維持しました",
                 REGEX_MATCH_TIMEOUT_MS / 1000
             )),
+            Self::InvalidRegex => {
+                Cow::Borrowed("正規表現パターンが無効なため、元のテキストを維持しました")
+            }
             Self::ParserInputTooLarge => Cow::Owned(format!(
                 "テキストがパーサー上限 ({}) を超えているため加工しませんでした",
                 format_mib(MAX_PARSER_INPUT_BYTES)
@@ -129,6 +133,7 @@ impl ClipboardProcessError {
             self,
             Self::TextTooLarge
                 | Self::RegexTimedOut
+                | Self::InvalidRegex
                 | Self::ParserInputTooLarge
                 | Self::HtmlNestingTooDeep
                 | Self::ParseFailed(_)
@@ -163,7 +168,7 @@ impl From<ClipboardIoError> for ClipboardProcessError {
 /// * `Err(ClipboardProcessError::NoText)` - テキストが空
 ///
 /// # Errors
-/// テキストが空、サイズ上限を超えている場合、または変更がなく正規表現のタイムアウト・パーサー入力上限超過・HTML の入れ子上限超過・JSON / YAML のパース失敗で打ち切られた場合
+/// テキストが空、サイズ上限を超えている場合、または変更がなく無効な正規表現パターン・正規表現のタイムアウト・パーサー入力上限超過・HTML の入れ子上限超過・JSON / YAML のパース失敗で打ち切られた場合
 pub fn apply_pipeline_to_text(
     text: &str,
     pipeline: &[RefineMode],
@@ -190,6 +195,7 @@ pub fn apply_pipeline_to_text(
         }
         None => match ctx.take_skip_reason() {
             Some(RefineSkipReason::RegexTimedOut) => Err(ClipboardProcessError::RegexTimedOut),
+            Some(RefineSkipReason::InvalidRegex) => Err(ClipboardProcessError::InvalidRegex),
             Some(RefineSkipReason::ParserInputTooLarge) => {
                 Err(ClipboardProcessError::ParserInputTooLarge)
             }
@@ -220,7 +226,7 @@ pub fn apply_pipeline_to_text(
 /// * `Err(ClipboardProcessError)` - 読み取り・書き込み失敗、またはテキストがない
 ///
 /// # Errors
-/// クリップボード I/O 失敗、空テキスト、サイズ上限超過、正規表現のタイムアウト、画像取得失敗のいずれか
+/// クリップボード I/O 失敗、空テキスト、サイズ上限超過、無効な正規表現パターン、正規表現のタイムアウト、画像取得失敗のいずれか
 pub fn process_clipboard<C: TextClipboard + ImageClipboard + HtmlClipboard>(
     clipboard: &mut C,
     mode: RefineMode,
@@ -244,7 +250,7 @@ pub fn process_clipboard<C: TextClipboard + ImageClipboard + HtmlClipboard>(
 /// * `Err(ClipboardProcessError)` - 読み取り・書き込み失敗、またはテキストがない
 ///
 /// # Errors
-/// クリップボード I/O 失敗、空テキスト、サイズ上限超過、正規表現のタイムアウト、画像取得失敗のいずれか
+/// クリップボード I/O 失敗、空テキスト、サイズ上限超過、無効な正規表現パターン、正規表現のタイムアウト、画像取得失敗のいずれか
 pub fn process_clipboard_pipeline<C: TextClipboard + ImageClipboard + HtmlClipboard>(
     clipboard: &mut C,
     pipeline: &[RefineMode],
@@ -268,7 +274,8 @@ pub(crate) fn process_image_clipboard<C: TextClipboard + ImageClipboard>(
         return Err(ClipboardProcessError::TextTooLarge);
     }
 
-    let expect_excel_bitmap = text.is_empty() || is_excel_tsv(&text);
+    // 通常のテキストは TSV と区別できないため、待つかどうかは Excel 固有の形式で判断する
+    let expect_excel_bitmap = clipboard.has_excel_format();
     let (width, height, rgba) = match wait_for_clipboard_image(clipboard, expect_excel_bitmap) {
         Ok(image) => image,
         Err(()) if text.is_empty() => return Err(ClipboardProcessError::NoText),
@@ -284,12 +291,12 @@ pub(crate) fn process_image_clipboard<C: TextClipboard + ImageClipboard>(
 /// クリップボードから画像を取得する
 ///
 /// Excel コピーは Unicode テキストより `CF_DIB` の到着が遅れることがあるため、
-/// テキストが空または TSV 形式の場合 (`excel_tsv` が `true`) は短い間隔でリトライする
+/// Excel 固有の形式がある場合 (`expect_excel_bitmap` が `true`) は短い間隔でリトライする
 fn wait_for_clipboard_image<C: ImageClipboard>(
     clipboard: &mut C,
-    excel_tsv: bool,
+    expect_excel_bitmap: bool,
 ) -> Result<(u32, u32, Vec<u8>), ()> {
-    let attempts = if excel_tsv {
+    let attempts = if expect_excel_bitmap {
         EXCEL_IMAGE_RETRY_ATTEMPTS
     } else {
         1
@@ -339,7 +346,7 @@ fn is_excel_tsv(text: &str) -> bool {
 /// * `Err(ClipboardProcessError)` - 読み取り・書き込み失敗、またはテキストがない
 ///
 /// # Errors
-/// パイプラインが空、クリップボード I/O 失敗、空テキスト、サイズ上限超過、正規表現のタイムアウト、画像取得失敗のいずれか
+/// パイプラインが空、クリップボード I/O 失敗、空テキスト、サイズ上限超過、無効な正規表現パターン、正規表現のタイムアウト、画像取得失敗のいずれか
 pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlClipboard>(
     clipboard: &mut C,
     pipeline: &[RefineMode],
@@ -349,7 +356,7 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
         return Err(ClipboardProcessError::NoText);
     }
 
-    let (text_modes, image_tail) = split_pipeline(pipeline);
+    let (all_text_modes, image_tail) = split_pipeline(pipeline);
 
     // 最終的に画像で置き換わるため、前段のテキストは書き戻さない
     // 先に書くと `EmptyClipboard` で Excel の描画ビットマップが消え、画像を読めなくなる
@@ -357,21 +364,33 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
         return process_image_clipboard(clipboard, image_mode, ctx);
     }
 
+    let mut text_modes = all_text_modes.as_slice();
     let Some(&first_mode) = text_modes.first() else {
         return Err(ClipboardProcessError::NoText);
     };
 
-    let html_source = if first_mode.reads_html() {
+    let mut html_source = if first_mode.reads_html() {
         read_html_source(clipboard)
     } else {
         None
     };
     let text_result = clipboard.get_text();
+    // タグのない断片は `&amp;` などがエスケープされたままになるため、テキストか文字参照を戻した断片を使う
+    // どちらも変換済みの内容にあたるため、HTML としての変換は行わない
+    if let Some(html) = html_source.as_deref().filter(|html| !contains_tag(html)) {
+        html_source = match &text_result {
+            Ok(text) if !text.is_empty() => None,
+            _ => decode_tagless_fragment(html),
+        };
+        text_modes = &text_modes[1..];
+    }
+    // 断片は文字から始まることがあるため、テキストとは別の基準で HTML と判定させる
+    let _html_scope = ctx.clipboard_html_scope(html_source.as_deref());
 
     // テキストが無く画像だけがあるときは、画像を Base64 テキストへ変換する
     if html_source.is_none()
         && text_result.as_ref().map_or(true, String::is_empty)
-        && let Some(outcome) = write_image_as_base64(clipboard, &text_modes, ctx)?
+        && let Some(outcome) = write_image_as_base64(clipboard, text_modes, ctx)?
     {
         return Ok(outcome);
     }
@@ -385,7 +404,7 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
     let source = html_source.as_deref().unwrap_or(&text);
 
     // Base64 デコードの結果が画像なら、テキストではなく画像として書き込む
-    if let Some(outcome) = write_base64_image(clipboard, source, &text_modes, ctx)? {
+    if let Some(outcome) = write_base64_image(clipboard, source, text_modes, ctx)? {
         return Ok(outcome);
     }
 
@@ -393,9 +412,9 @@ pub fn process_clipboard_pipeline_io<C: TextClipboard + ImageClipboard + HtmlCli
         .last()
         .is_some_and(|mode| mode.produces_rich_text())
     {
-        write_rich_text(clipboard, source, &text_modes, ctx)?
+        write_rich_text(clipboard, source, text_modes, ctx)?
     } else {
-        match apply_pipeline_to_text(source, &text_modes, ctx)? {
+        match apply_pipeline_to_text(source, text_modes, ctx)? {
             // HTML 入力の変換結果が既存のテキストと同じなら書き戻さない
             ClipboardProcessOutcome::Processed(result) if result == text => {
                 ClipboardProcessOutcome::Unchanged

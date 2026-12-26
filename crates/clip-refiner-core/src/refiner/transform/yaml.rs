@@ -1,3 +1,5 @@
+mod nesting;
+
 use std::borrow::Cow;
 use std::fmt;
 
@@ -11,8 +13,10 @@ use serde_json::Number;
 
 use super::exact_number::loses_digits_as_f64;
 use super::utils::strip_bom;
+use crate::consts::MAX_YAML_NESTING_DEPTH;
 use crate::refiner::{OrderedValue, ParseFailure};
 use crate::security::is_within_parser_limit;
+use nesting::exceeds_nesting_depth;
 
 // ======================================================================
 // 定数
@@ -124,9 +128,13 @@ fn convert_to_json<'a>(text: &'a str, name: &str) -> Result<Cow<'a, str>, ParseF
 ///
 /// # Returns
 /// * `Result<Option<OrderedValue>, ParseFailure>` - 読み取った値。マッピングも配列も含まない場合は `None`
-///   YAML として不正な場合は `InvalidYaml`、JSON で表現できない値 (`.inf` / `.nan`) を含む場合は `NonFiniteNumber`、
+///   YAML として不正な場合は `InvalidYaml`、入れ子が上限を超える場合は `YamlNestingTooDeep`、JSON で表現できない値 (`.inf` / `.nan`) を含む場合は `NonFiniteNumber`、
 ///   重複キーを含む場合は `DuplicateKey`
 fn read_yaml(text: &str) -> Result<Option<OrderedValue>, ParseFailure> {
+    if exceeds_nesting_depth(text, MAX_YAML_NESTING_DEPTH) {
+        return Err(ParseFailure::YamlNestingTooDeep);
+    }
+
     let mut documents = Vec::new();
     for document in serde_norway::Deserializer::from_str(text) {
         let node = YamlNodeSeed(text).deserialize(document).map_err(|e| {

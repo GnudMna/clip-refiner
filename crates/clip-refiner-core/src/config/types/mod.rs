@@ -12,6 +12,8 @@ mod hotkeys;
 mod monitor;
 #[cfg(feature = "config")]
 mod notification;
+#[cfg(feature = "config")]
+mod prepared_image;
 mod regex;
 #[cfg(feature = "config")]
 mod registered_clip;
@@ -28,6 +30,8 @@ pub use hotkeys::{HotkeyFix, HotkeyFixKind, HotkeySettings, format_hotkey_fixes_
 pub use monitor::MonitorMode;
 #[cfg(feature = "config")]
 pub use notification::NotificationSettings;
+#[cfg(feature = "config")]
+pub use prepared_image::PreparedRegisteredImage;
 pub use regex::{RegexPreset, RegexSettings, RegexStep};
 #[cfg(feature = "config")]
 pub use registered_clip::{

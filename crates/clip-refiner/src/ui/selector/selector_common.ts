@@ -1,4 +1,5 @@
 import { escapeHtml } from '../shared/html_escape.ts';
+import { normalizeText } from './search_text.ts';
 
 /** 選択状態のコントローラ */
 interface SelectionController {
@@ -22,52 +23,40 @@ interface SelectionController {
 const SelectorCommon = (function () {
     'use strict';
 
+    const graphemes = new Intl.Segmenter();
+
     /**
-     * 検索クエリを正規化する (小文字化・前後空白除去)
+     * 検索クエリを正規化する (表記ゆれの統一・前後空白除去)
      */
     function normalizeQuery(query: string): string {
-        return String(query || '')
-            .toLowerCase()
-            .trim();
+        return normalizeText(String(query || '')).trim();
     }
 
     /**
-     * 小文字化したテキストでクエリを探し、元のテキスト上の範囲を返す
+     * 正規化したテキストでクエリを探し、元のテキスト上の範囲を返す
      *
-     * `İ` のように小文字化で長さが変わる文字があると、小文字化後の位置は元の位置と一致しない
-     * 長さが変わる場合は 1 文字ずつ小文字化して位置を対応づけ、一致が文字の途中に掛かるときは
-     * その文字全体を範囲に含める
+     * NFKC と小文字化は文字数を変えることがある (`ｶﾞ` → `ガ`、`㍿` → `株式会社`) ため、
+     * 書記素ごとに正規化して位置を対応づける。一致が書記素の途中に掛かるときはその全体を範囲に含める
      *
      * @param text - 対象テキスト
      * @param query - 正規化済み検索クエリ
      * @returns 元テキスト上の範囲。一致しなければ null
      */
     function findMatchRange(text: string, query: string): { index: number; end: number } | null {
-        const lowerText = text.toLowerCase();
-        if (lowerText.length === text.length) {
-            const index = lowerText.indexOf(query);
-            return index === -1 ? null : { index, end: index + query.length };
-        }
-
-        let lower = '';
-        // 小文字化後の各 UTF-16 コードユニットが由来する、元テキスト上の文字の範囲
-        const starts = [];
-        const ends = [];
-        let offset = 0;
-        for (const ch of text) {
-            const lowered = ch.toLowerCase();
-            for (let i = 0; i < lowered.length; i++) {
-                starts.push(offset);
-                ends.push(offset + ch.length);
+        let normalized = '';
+        // 正規化後の各 UTF-16 コードユニットが由来する、元テキスト上の書記素の範囲
+        const starts: number[] = [];
+        const ends: number[] = [];
+        for (const { segment, index } of graphemes.segment(text)) {
+            const part = normalizeText(segment);
+            for (let i = 0; i < part.length; i++) {
+                starts.push(index);
+                ends.push(index + segment.length);
             }
-            lower += lowered;
-            offset += ch.length;
+            normalized += part;
         }
 
-        const index = lower.indexOf(query);
-        if (index === -1 || query.length === 0) {
-            return null;
-        }
+        const index = normalized.indexOf(query);
         const start = starts[index];
         const end = ends[index + query.length - 1];
         if (start === undefined || end === undefined) {

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use super::lock_ext::LockExt;
-use crate::config::{ConfigFileFingerprint, disk_config_content_fingerprint};
+use crate::config::{ConfigFileFingerprint, disk_config_content_fingerprint, get_config_dir};
 
 // ======================================================================
 // 設定ディスク同期
@@ -16,6 +16,8 @@ pub(crate) struct ConfigSyncState {
     /// 再読み込みに失敗した本文の指紋 (同じ本文で失敗通知を繰り返さないために保持する)
     failed_fingerprint: Mutex<Option<ConfigFileFingerprint>>,
     own_write: AtomicBool,
+    /// 設定ファイルを読み取れず、内容をメモリへ反映できていないか
+    load_pending: AtomicBool,
     /// 設定の複製からディスクへの書き込み完了までを直列化するロック
     ///
     /// 設定本体のロックを保存中に持たない代わりに、古い複製が新しい複製を上書きしないようにする
@@ -36,9 +38,55 @@ impl ConfigSyncState {
             fingerprint: Mutex::new(fingerprint),
             failed_fingerprint: Mutex::new(None),
             own_write: AtomicBool::new(false),
+            load_pending: AtomicBool::new(false),
             save_lock: Mutex::new(()),
             key_unavailable_notified: AtomicBool::new(false),
         }
+    }
+
+    /// 起動時に設定ファイルを読み取れなかった場合の同期状態を生成する
+    ///
+    /// 指紋を同期済みにせず、読み取れるようになった時点で再読み込みの対象とする
+    ///
+    /// # Returns
+    /// * `Self` - 生成したインスタンス
+    pub fn new_load_pending() -> Self {
+        let sync = Self::new();
+        sync.mark_load_pending();
+        sync
+    }
+
+    /// 設定ファイルの内容をメモリへ反映できていない状態にする
+    ///
+    /// # Arguments
+    /// * `self` - 自身
+    pub fn mark_load_pending(&self) {
+        *self.fingerprint.lock_ignore_poison() = None;
+        self.load_pending.store(true, Ordering::Release);
+    }
+
+    /// 設定ファイルの内容を反映できていないかを返す
+    ///
+    /// # Arguments
+    /// * `self` - 自身
+    ///
+    /// # Returns
+    /// * `bool` - 読み取れないまま起動し、まだ再読み込みできていない場合は `true`
+    pub fn is_load_pending(&self) -> bool {
+        self.load_pending.load(Ordering::Acquire)
+    }
+
+    /// 保存すると未反映の設定ファイルを上書きしてしまうかを返す
+    ///
+    /// ファイルが削除された場合は、失う内容がないため `false` を返す
+    ///
+    /// # Arguments
+    /// * `self` - 自身
+    ///
+    /// # Returns
+    /// * `bool` - 内容を反映できていないファイルが残っている場合は `true`
+    pub fn would_overwrite_unloaded(&self) -> bool {
+        self.is_load_pending() && get_config_dir().is_ok_and(|dir| dir.join("config.toml").exists())
     }
 
     /// テスト用にディスク保存を無効化した同期状態を生成する
@@ -52,6 +100,7 @@ impl ConfigSyncState {
             fingerprint: Mutex::new(None),
             failed_fingerprint: Mutex::new(None),
             own_write: AtomicBool::new(false),
+            load_pending: AtomicBool::new(false),
             save_lock: Mutex::new(()),
             key_unavailable_notified: AtomicBool::new(false),
         }
@@ -101,16 +150,19 @@ impl ConfigSyncState {
     pub fn record_synced(&self, fingerprint: Option<ConfigFileFingerprint>) {
         *self.fingerprint.lock_ignore_poison() = fingerprint;
         *self.failed_fingerprint.lock_ignore_poison() = None;
+        self.load_pending.store(false, Ordering::Release);
     }
 
     /// 再読み込みに失敗した本文の指紋を記録する
     ///
     /// 同じ本文では外部変更とみなさず、失敗通知の繰り返しを防ぐ。本文が変われば再び検知する
+    /// 本文は読み取れているため未反映の状態は解除し、以後の保存では `config.toml.bak` へ退避する
     ///
     /// # Arguments
     /// * `fingerprint` - 再読み込みを試みた時点の本文指紋
     pub fn record_reload_failure(&self, fingerprint: Option<ConfigFileFingerprint>) {
         *self.failed_fingerprint.lock_ignore_poison() = fingerprint;
+        self.load_pending.store(false, Ordering::Release);
     }
 
     /// 外部編集による設定ファイルの変更を検知する
@@ -309,6 +361,30 @@ mod tests {
             std::fs::write(&path, "mode = [[invalid").expect("元の壊れた設定");
             sync.record_disk_sync();
             assert!(!sync.has_external_change());
+        });
+    }
+
+    /// 起動時に読み取れなかった場合は指紋を同期済みにせず、再読み込みの記録まで上書きを禁止すること
+    #[test]
+    fn load_pending_blocks_overwrite_until_synced() {
+        with_temp_config_dir(|| {
+            AppConfig::default().save().expect("config save");
+            let sync = ConfigSyncState::new_load_pending();
+            assert!(sync.has_external_change());
+            assert!(sync.would_overwrite_unloaded());
+
+            sync.record_disk_sync();
+            assert!(!sync.has_external_change());
+            assert!(!sync.would_overwrite_unloaded());
+        });
+    }
+
+    /// 設定ファイルが削除された場合は保存を妨げないこと
+    #[test]
+    fn load_pending_allows_save_when_config_is_removed() {
+        with_temp_config_dir(|| {
+            let sync = ConfigSyncState::new_load_pending();
+            assert!(!sync.would_overwrite_unloaded());
         });
     }
 

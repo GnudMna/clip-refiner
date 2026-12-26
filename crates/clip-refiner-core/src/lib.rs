@@ -59,10 +59,11 @@ pub use clip_template::{
 pub use config::{
     AppConfig, CONFIG_VERSION, ConfigDiskReload, ConfigFileFingerprint, ConfigLoadFallback,
     ConfigLoadOutcome, ConfigReloadError, FavoriteMoveDirection, FavoriteToggleResult, HotkeyFix,
-    HotkeyFixKind, HotkeySettings, MonitorMode, NotificationSettings, ResolvedClip,
-    SelectorWebviewRetention, UpdateRegisteredClipError, disk_config_content_fingerprint,
-    disk_config_modified_time, format_hotkey_fixes_message, format_unknown_config_keys_message,
-    format_unsupported_config_version_message, get_config_dir, is_portable_mode, open_config_file,
+    HotkeyFixKind, HotkeySettings, MonitorMode, NotificationSettings, PreparedRegisteredImage,
+    ResolvedClip, SelectorWebviewRetention, UpdateRegisteredClipError,
+    disk_config_content_fingerprint, disk_config_modified_time, format_hotkey_fixes_message,
+    format_unknown_config_keys_message, format_unsupported_config_version_message, get_config_dir,
+    is_portable_mode, open_config_file,
 };
 pub use config::{RegexPreset, RegexSettings, RegexStep};
 pub use error::Error;

@@ -25,7 +25,7 @@ pub struct HotkeyRegistrationFailure {
 // ======================================================================
 /// ホットキーの OS 登録・解除を担う抽象
 ///
-/// 本体は `GlobalHotKeyManager` を使う。テストは実機のキーを占有しないよう
+/// 本体は `GlobalHotKeyManager` を使う。テストと E2E は実機のキーを占有しないよう
 /// インメモリの実装へ差し替える
 pub(crate) trait HotkeyRegistrar {
     /// ホットキーを登録する
@@ -65,16 +65,16 @@ struct FavoriteHotkeyBinding {
 /// モード選択UIの表示や設定の切り替えなどを実行する
 pub struct HotkeyHandler {
     manager: Box<dyn HotkeyRegistrar>,
-    pub(super) quick_selector_hotkey: HotKey,
-    pub(super) notification_hotkey: HotKey,
-    pub(super) auto_refine_hotkey: HotKey,
-    pub(super) quit_hotkey: HotKey,
-    pub(super) undo_hotkey: HotKey,
-    pub(super) clip_selector_hotkey: HotKey,
-    pub(super) continuous_record_hotkey: HotKey,
-    pub(super) continuous_record_undo_hotkey: HotKey,
-    pub(super) continuous_record_paste_hotkey: HotKey,
-    pub(super) ocr_hotkey: HotKey,
+    pub(super) quick_selector_hotkey: Option<HotKey>,
+    pub(super) notification_hotkey: Option<HotKey>,
+    pub(super) auto_refine_hotkey: Option<HotKey>,
+    pub(super) quit_hotkey: Option<HotKey>,
+    pub(super) undo_hotkey: Option<HotKey>,
+    pub(super) clip_selector_hotkey: Option<HotKey>,
+    pub(super) continuous_record_hotkey: Option<HotKey>,
+    pub(super) continuous_record_undo_hotkey: Option<HotKey>,
+    pub(super) continuous_record_paste_hotkey: Option<HotKey>,
+    pub(super) ocr_hotkey: Option<HotKey>,
     /// OS への登録に成功した固定ホットキー
     active_hotkeys: Vec<HotKey>,
     favorite_hotkeys: Vec<FavoriteHotkeyBinding>,
@@ -84,6 +84,7 @@ impl HotkeyHandler {
     /// ホットキーハンドラを初期化し、各種ショートカットをシステムに登録する
     ///
     /// 個別の登録に失敗したホットキーはスキップし、失敗一覧を返す
+    /// E2E モードでは常駐中の本体とキーを奪い合わないよう、OS に登録しない
     ///
     /// # Arguments
     /// * `hotkeys` - 設定ファイルから読み込んだホットキー割り当て
@@ -95,12 +96,12 @@ impl HotkeyHandler {
         hotkeys: &HotkeySettings,
         favorite_modes: &[RefineMode],
     ) -> Result<(Self, Vec<HotkeyRegistrationFailure>)> {
-        let manager = GlobalHotKeyManager::new().map_err(|e| anyhow::anyhow!(e))?;
-        Ok(Self::with_registrar(
-            Box::new(manager),
-            hotkeys,
-            favorite_modes,
-        ))
+        let manager: Box<dyn HotkeyRegistrar> = if crate::tray::e2e::is_active() {
+            Box::new(super::FakeRegistrar::new())
+        } else {
+            Box::new(GlobalHotKeyManager::new().map_err(|e| anyhow::anyhow!(e))?)
+        };
+        Ok(Self::with_registrar(manager, hotkeys, favorite_modes))
     }
 
     /// 登録先を指定してホットキーハンドラを初期化する
@@ -201,9 +202,9 @@ impl HotkeyHandler {
 
     /// 固定ホットキーの割り当て一覧を返す
     ///
-    /// OS への登録に失敗したものも含み、お気に入りスロットは含まない
+    /// OS への登録に失敗したものも含み、無効化した割り当てとお気に入りスロットは含まない
     pub(super) fn registered_hotkeys(&self) -> Vec<HotKey> {
-        let hotkeys = vec![
+        let hotkeys = [
             self.quick_selector_hotkey,
             self.notification_hotkey,
             self.auto_refine_hotkey,
@@ -215,7 +216,7 @@ impl HotkeyHandler {
             self.continuous_record_paste_hotkey,
             self.ocr_hotkey,
         ];
-        hotkeys
+        hotkeys.into_iter().flatten().collect()
     }
 
     /// お気に入り変換モード用ホットキーを OS へ登録する
@@ -287,7 +288,7 @@ fn register_resolved_hotkeys(
 ) -> (Vec<HotkeyRegistrationFailure>, Vec<HotKey>) {
     let mut failures = Vec::new();
     let mut registered = Vec::new();
-    let entries: [(&str, &str, HotKey); 10] = [
+    let entries: [(&str, &str, Option<HotKey>); 10] = [
         (
             "quick_selector",
             hotkeys.quick_selector.as_str(),
@@ -329,6 +330,9 @@ fn register_resolved_hotkeys(
     ];
 
     for (label, binding, hotkey) in entries {
+        let Some(hotkey) = hotkey else {
+            continue;
+        };
         match try_register_hotkey(manager, hotkey_action_label(label), binding, hotkey) {
             Some(failure) => failures.push(failure),
             None => registered.push(hotkey),
@@ -445,37 +449,40 @@ impl HotkeyHandler {
 impl HotkeyHandler {
     /// テスト用: 終了ホットキーの ID を返す
     pub(crate) fn quit_hotkey_id(&self) -> u32 {
-        self.quit_hotkey.id()
+        self.quit_hotkey.map_or(0, |hotkey| hotkey.id())
     }
 
     /// テスト用: 自動変換切替ホットキーの ID を返す
     pub(crate) fn auto_refine_hotkey_id(&self) -> u32 {
-        self.auto_refine_hotkey.id()
+        self.auto_refine_hotkey.map_or(0, |hotkey| hotkey.id())
     }
 
     /// テスト用: 通知切替ホットキーの ID を返す
     pub(crate) fn notification_hotkey_id(&self) -> u32 {
-        self.notification_hotkey.id()
+        self.notification_hotkey.map_or(0, |hotkey| hotkey.id())
     }
 
     /// テスト用: 連続記録切替ホットキーの ID を返す
     pub(crate) fn continuous_record_hotkey_id(&self) -> u32 {
-        self.continuous_record_hotkey.id()
+        self.continuous_record_hotkey
+            .map_or(0, |hotkey| hotkey.id())
     }
 
     /// テスト用: 連続記録取り消しホットキーの ID を返す
     pub(crate) fn continuous_record_undo_hotkey_id(&self) -> u32 {
-        self.continuous_record_undo_hotkey.id()
+        self.continuous_record_undo_hotkey
+            .map_or(0, |hotkey| hotkey.id())
     }
 
     /// テスト用: 連続記録貼り付けホットキーの ID を返す
     pub(crate) fn continuous_record_paste_hotkey_id(&self) -> u32 {
-        self.continuous_record_paste_hotkey.id()
+        self.continuous_record_paste_hotkey
+            .map_or(0, |hotkey| hotkey.id())
     }
 
     /// テスト用: 取り消しホットキーの ID を返す
     pub(crate) fn undo_hotkey_id(&self) -> u32 {
-        self.undo_hotkey.id()
+        self.undo_hotkey.map_or(0, |hotkey| hotkey.id())
     }
 
     /// テスト用: お気に入りスロットのホットキー ID を返す
@@ -488,17 +495,17 @@ impl HotkeyHandler {
 
     /// テスト用: OCR ホットキーの ID を返す
     pub(crate) fn ocr_hotkey_id(&self) -> u32 {
-        self.ocr_hotkey.id()
+        self.ocr_hotkey.map_or(0, |hotkey| hotkey.id())
     }
 
     /// テスト用: クイックセレクターホットキーの ID を返す
     pub(crate) fn quick_selector_hotkey_id(&self) -> u32 {
-        self.quick_selector_hotkey.id()
+        self.quick_selector_hotkey.map_or(0, |hotkey| hotkey.id())
     }
 
     /// テスト用: 登録クリップセレクターホットキーの ID を返す
     pub(crate) fn clip_selector_hotkey_id(&self) -> u32 {
-        self.clip_selector_hotkey.id()
+        self.clip_selector_hotkey.map_or(0, |hotkey| hotkey.id())
     }
 }
 

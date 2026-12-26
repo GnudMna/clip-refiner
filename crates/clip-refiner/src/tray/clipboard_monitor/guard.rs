@@ -157,7 +157,11 @@ impl<C: TextClipboard + ImageClipboard> ImageClipboard for ObservedClipboard<'_,
         rgba: Vec<u8>,
     ) -> Result<(), ClipboardIoError> {
         self.ensure_unchanged()?;
-        self.inner.set_image(width, height, rgba)?;
+        if self.keep_exclusion {
+            self.inner.set_excluded_image(width, height, rgba)?;
+        } else {
+            self.inner.set_image(width, height, rgba)?;
+        }
         self.accept_own_write();
         Ok(())
     }
@@ -169,9 +173,17 @@ impl<C: TextClipboard + ImageClipboard> ImageClipboard for ObservedClipboard<'_,
         rgba: Vec<u8>,
     ) -> Result<(), ClipboardIoError> {
         self.ensure_unchanged()?;
-        self.inner.set_image_as_file(width, height, rgba)?;
+        if self.keep_exclusion {
+            self.inner.set_excluded_image_as_file(width, height, rgba)?;
+        } else {
+            self.inner.set_image_as_file(width, height, rgba)?;
+        }
         self.accept_own_write();
         Ok(())
+    }
+
+    fn has_excel_format(&mut self) -> bool {
+        self.inner.has_excel_format()
     }
 }
 
@@ -189,6 +201,10 @@ impl<C: TextClipboard + HtmlClipboard> HtmlClipboard for ObservedClipboard<'_, C
         }
         self.accept_own_write();
         Ok(())
+    }
+
+    fn has_rich_format(&mut self) -> bool {
+        self.inner.has_rich_format()
     }
 }
 
@@ -210,6 +226,22 @@ mod tests {
 
         assert!(guarded.set_text("processed".to_string()).is_ok());
         assert!(inner.is_excluded_from_monitoring());
+    }
+
+    /// 除外形式を維持する設定では、画像の書き込みにも除外形式を付けること
+    #[test]
+    fn keeping_exclusion_writes_excluded_image() {
+        let mut inner = InMemoryTextClipboard::with_text("secret").excluded_from_monitoring();
+        let token = inner.change_token();
+        let mut guarded =
+            ObservedClipboard::new(&mut inner, "secret", token).keeping_exclusion(true);
+
+        // ビットマップのみの書き込みと、ファイルとしても貼り付けられる書き込みの両方
+        assert!(guarded.set_image(1, 1, vec![0; 4]).is_ok());
+        assert!(guarded.inner.is_excluded_from_monitoring());
+        assert!(guarded.set_image_as_file(1, 1, vec![0; 4]).is_ok());
+        assert!(inner.is_excluded_from_monitoring());
+        assert!(inner.image_written_as_file());
     }
 
     /// 除外形式を維持しない場合は、書き込みで除外形式が消えること
@@ -275,6 +307,28 @@ mod tests {
         assert!(guarded.set_image(1, 1, vec![0; 4]).is_err());
         assert!(guarded.is_superseded());
         assert_eq!(inner.text(), "external");
+    }
+
+    /// 書式の有無は、包んだクリップボードの判定をそのまま返すこと
+    ///
+    /// HTML を持たない RTF だけのコピーも書式ありとする
+    #[test]
+    fn has_rich_format_is_forwarded() {
+        let mut inner = InMemoryTextClipboard::with_text("a").with_rtf(r"{\rtf1 a}");
+        let token = inner.change_token();
+        let mut guarded = ObservedClipboard::new(&mut inner, "a", token);
+
+        assert!(guarded.has_rich_format());
+    }
+
+    /// Excel 固有の形式の有無は、包んだクリップボードの判定をそのまま返すこと
+    #[test]
+    fn has_excel_format_is_forwarded() {
+        let mut inner = InMemoryTextClipboard::with_text("a").with_excel_format();
+        let token = inner.change_token();
+        let mut guarded = ObservedClipboard::new(&mut inner, "a", token);
+
+        assert!(guarded.has_excel_format());
     }
 
     /// 変更トークンを取得できない場合は書き込みを妨げないようにすること

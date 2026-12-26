@@ -304,6 +304,49 @@ fn test_format_json_keeps_exponent_text() {
     }
 }
 
+/// 長い数字列と多数の指数表記が同居しても、置き換え後の JSON が入力の長さに比例する大きさに収まること
+#[test]
+fn test_exponent_mask_size_is_linear_in_input() {
+    let long = "9".repeat(16 * 1024);
+    // 仮数部が長い `e+` の数値は、置き換え対象外のまま入力に残る
+    let input = format!("[{long},{long}e+0,{}1e5]", "1e5,".repeat(4 * 1024));
+    let mask = ExponentMask::new(&input).expect("置き換える数値がある");
+    assert!(mask.masked.len() < input.len() * 4, "{}", mask.masked.len());
+}
+
+/// 置き換え後の数値と同じ形の数値が入力にあっても、書き換えないこと
+#[test]
+fn test_format_json_keeps_numbers_resembling_mask() {
+    let input = "[1e+0,2e+0,1e+00,1E5]";
+    let expected = "[\n  1e+0,\n  2e+0,\n  1e+00,\n  1E5\n]";
+    assert_eq!(format_json(input), expected);
+    assert_eq!(format_json_preserve_order(input), expected);
+}
+
+/// 指数表記が不正な数値は、置き換えで正しい数値として扱わず失敗させること
+#[test]
+fn test_format_json_rejects_invalid_exponent_numbers() {
+    for input in [
+        "[1E]",
+        "[01E5]",
+        "[1.e5]",
+        "[-E5]",
+        "[--1E5]",
+        "[1e5e5]",
+        "[1E2,01E5]",
+    ] {
+        for result in [
+            super::format_json(input),
+            super::format_json_preserve_order(input),
+        ] {
+            assert!(
+                matches!(result, Err(ParseFailure::InvalidJson)),
+                "{input}: {result:?}"
+            );
+        }
+    }
+}
+
 /// 指数表記を含む整形済みの JSON は元の文字列をそのまま返すこと
 #[test]
 fn test_format_json_exponent_already_formatted() {

@@ -9,12 +9,13 @@ use crate::tray::dispatch;
 use crate::tray::event::{
     AppEventContext, STALE_CLIP_MESSAGE, StaleClip, apply_refine_once, copy_registered_clip,
     delete_registered_clip, move_favorite_mode, move_registered_clip, refresh_clips_views,
-    registered_clip_for_edit, reset_registered_clip_counter, select_auto_refine_mode,
-    set_registered_clip_template, show_registered_clip_full_text,
+    registered_clip_for_edit, request_registered_clip_image_preview, reset_registered_clip_counter,
+    select_auto_refine_mode, set_registered_clip_template, show_registered_clip_full_text,
     show_registered_clip_image_preview, toggle_favorite_mode, update_registered_clip,
 };
 use crate::tray::selector::{
     clip_selector_json, hide_with_retention, quick_selector_current_mode, quick_selector_json,
+    request_clip_thumbnails,
 };
 use crate::tray::settings::{refresh_settings_clips, refresh_settings_favorites_and_shortcuts};
 use crate::tray::state::{ClipRef, ClipsEvent, FavoritesEvent, SelectorEvent};
@@ -69,7 +70,17 @@ pub(super) fn handle_clips(ctx: &mut AppEventContext<'_>, event: ClipsEvent) {
             show_registered_clip_full_text(ctx.state, &ctx.selectors.clip, index);
         }
         ClipsEvent::RequestImagePreview(index) => {
+            request_registered_clip_image_preview(ctx.state, &ctx.selectors.clip, index);
+        }
+        ClipsEvent::ImagePreviewReady(index) => {
             show_registered_clip_image_preview(ctx.state, &ctx.selectors.clip, index);
+        }
+        ClipsEvent::ThumbnailsReady => {
+            if ctx.selectors.clip.is_visible() {
+                let clips_json = ctx.state.with_config(clip_selector_json);
+                ctx.selectors.clip.refresh_items(&clips_json);
+            }
+            refresh_settings_clips(ctx.state, ctx.settings);
         }
         ClipsEvent::RequestEditOpen(index) => handle_clip_edit_open(ctx, index),
         ClipsEvent::RequestEditApply => handle_clip_edit_apply(ctx),
@@ -127,6 +138,7 @@ fn show_clip_selector(ctx: &mut AppEventContext<'_>) {
     *ctx.last_clip_selector_show = Instant::now();
     let clips_json = ctx.state.with_config(clip_selector_json);
     ctx.selectors.clip.show(ctx.event_loop, &clips_json);
+    request_clip_thumbnails(ctx.state);
 }
 
 /// 対象の登録クリップが見つからなかった操作を設定ウィンドウへ伝える

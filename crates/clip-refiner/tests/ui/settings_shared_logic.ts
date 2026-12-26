@@ -80,8 +80,7 @@ test('validate_hotkey_binding', () => {
     assert.equal(SettingsSharedLogic.validateHotkeyBinding('Alt+Shift+S').valid, true);
     assert.equal(SettingsSharedLogic.validateHotkeyBinding('Ctrl+F12').valid, true);
     assert.equal(SettingsSharedLogic.validateHotkeyBinding('Alt+Shift+Backspace').valid, true);
-    assert.equal(SettingsSharedLogic.validateHotkeyBinding('').valid, false);
-    assert.equal(SettingsSharedLogic.validateHotkeyBinding('', { allowEmpty: true }).valid, true);
+    assert.equal(SettingsSharedLogic.validateHotkeyBinding('').valid, true);
     assert.equal(SettingsSharedLogic.validateHotkeyBinding('Alt+Shift').valid, false);
     for (const binding of [
         'Alt+Enter',

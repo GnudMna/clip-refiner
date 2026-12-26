@@ -6,7 +6,8 @@ use crate::tray::dispatch;
 use crate::tray::menu::TrayMenu;
 use crate::tray::notify::{NotificationCategory, show_category_notification};
 use crate::tray::selector::{
-    ClipSelectorWindow, clip_hover_text, clip_image_hover_preview, clip_selector_json,
+    ClipSelectorWindow, cached_clip_hover_preview, clip_hover_text, clip_selector_json,
+    request_clip_thumbnails, request_hover_preview,
 };
 use crate::tray::state::{AppState, ClipEditRequest, ClipRef, LockExt};
 use crate::tray::worker::{ClipboardCommand, ClipboardWorkerHandle};
@@ -90,15 +91,29 @@ pub(crate) fn show_registered_clip_full_text(
     }
 }
 
-/// 登録画像のホバー表示用プレビューをセレクターへ渡す
+/// 登録画像のホバー表示用プレビューを要求する
 ///
-/// 画像でない・復号できない・サイズ上限を超える場合は何もしない (一覧のサムネイル表示のまま)
+/// 作成済みならそのままセレクターへ渡し、未作成なら別スレッドで作る (`ImagePreviewReady` で渡す)
+pub(crate) fn request_registered_clip_image_preview(
+    state: &Arc<AppState>,
+    clip_selector: &ClipSelectorWindow,
+    index: usize,
+) {
+    if !request_hover_preview(state, index) {
+        show_registered_clip_image_preview(state, clip_selector, index);
+    }
+}
+
+/// 作成済みのホバー表示用プレビューをセレクターへ渡す
+///
+/// 画像でない・未作成・サイズ上限を超える場合は何もしない (一覧のサムネイル表示のまま)
 pub(crate) fn show_registered_clip_image_preview(
     state: &Arc<AppState>,
     clip_selector: &ClipSelectorWindow,
     index: usize,
 ) {
-    if let Some(preview) = state.with_config(|c| clip_image_hover_preview(c, index)) {
+    let file = state.with_config(|c| c.clips.get(index)?.image_file.clone());
+    if let Some(preview) = file.and_then(|file| cached_clip_hover_preview(&file)) {
         clip_selector.show_image_preview(index, &preview);
     }
 }
@@ -273,6 +288,7 @@ pub(crate) fn refresh_clips_views(
     if clip_selector.is_visible() {
         let clips_json = state.with_config(clip_selector_json);
         clip_selector.refresh_items(&clips_json);
+        request_clip_thumbnails(state);
     }
 }
 

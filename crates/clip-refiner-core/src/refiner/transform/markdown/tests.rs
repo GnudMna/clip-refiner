@@ -23,6 +23,13 @@ fn test_markdown_to_html_strikethrough() {
     assert!(output.contains("<del>strike</del>"));
 }
 
+/// `--` や引用符などの記号を置き換えないこと
+#[test]
+fn test_markdown_to_html_keeps_ascii_punctuation() {
+    let input = r#"--dry-run --- "a" 'b' ..."#;
+    assert_eq!(markdown_to_html(input), format!("<p>{input}</p>"));
+}
+
 /// テーブル (`ENABLE_TABLES`) を変換できるようにすること
 #[test]
 fn test_markdown_to_html_table() {
@@ -244,6 +251,38 @@ fn test_markdown_excel_roundtrip_literal_br() {
 fn test_markdown_table_to_excel_unescapes_pipe_in_code_span() {
     let input = "| Cmd |\n|---|\n| `a \\| b` |";
     assert_eq!(markdown_table_to_excel(input), "Cmd\n`a | b`");
+}
+
+/// `markdown_table_to_excel`: 行末の `|` を省いた行でも、末尾のセルの `\|` を `|` に戻すこと
+#[test]
+fn test_markdown_table_to_excel_keeps_trailing_escaped_pipe() {
+    // 行末の区切りを省いた見出し行・データ行
+    let input = "a | b\\|\n---|---\nx | y\\|";
+    assert_eq!(markdown_table_to_excel(input), "a\tb|\nx\ty|");
+    // エスケープ済みの `|` の後に行末の区切りがある行
+    let input = "| a |\n|---|\n| y\\||";
+    assert_eq!(markdown_table_to_excel(input), "a\ny|");
+    // 偶数個のバックスラッシュに続く行末の `|` は区切り
+    let input = "| a |\n|---|\n| y\\\\|";
+    assert_eq!(markdown_table_to_excel(input), "a\ny\\");
+}
+
+/// `markdown_table_to_excel`: バックスラッシュが長く続くセルでも短時間で終わり、内容を維持すること
+#[test]
+fn test_markdown_table_to_excel_long_backslash_run() {
+    let run = "\\".repeat(200_000);
+    let start = std::time::Instant::now();
+    // 直後が `|` でなければそのまま残す
+    assert_eq!(
+        markdown_table_to_excel(&format!("| H |\n|---|\n| {run}x |")),
+        format!("H\n{run}x")
+    );
+    // 直後が `|` なら半分に戻す (偶数個なので `|` は区切り)
+    assert_eq!(
+        markdown_table_to_excel(&format!("| H | I |\n|---|---|\n| {run}|x |")),
+        format!("H\tI\n{}\tx", "\\".repeat(100_000))
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
 }
 
 /// `excel_to_markdown_table`: バッククォートと `|` を含むセルが往復で元に戻ること

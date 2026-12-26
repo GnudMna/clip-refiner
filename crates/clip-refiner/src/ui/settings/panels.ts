@@ -463,7 +463,7 @@ function renderShortcutsPanel(): string {
             key +
             '" value="' +
             escapeHtml(value) +
-            '" spellcheck="false" autocomplete="off" placeholder="Alt+Shift+S">' +
+            '" spellcheck="false" autocomplete="off" placeholder="無効">' +
             '</td></tr>'
         );
     }).join('');
@@ -485,7 +485,7 @@ function renderShortcutsPanel(): string {
                           '">' +
                           escapeHtml(label) +
                           ' (お気に入り)</label>' +
-                          '<p class="field-hint">空欄で無効</p></td><td>' +
+                          '</td><td>' +
                           '<input type="text" class="shortcut-input" id="' +
                           elementId +
                           '" data-hotkey-kind="favorite" data-hotkey-index="' +
@@ -504,7 +504,7 @@ function renderShortcutsPanel(): string {
         '<div class="info-banner" role="note">' +
         '<div>形式は <code>Alt+Shift+S</code>。修飾キーは Alt / Shift / Ctrl / Win。' +
         "キーは A-Z / 0-9 / F1-F24 / Space / Enter / Tab / Esc / 矢印キー / Home / End / PageUp / PageDown / Insert / Delete / Numpad0-9 / 記号キー (- , . / ; = ` [ \\ ] ') など。" +
-        '不正・重複は保存時に自動補正する。</div></div>' +
+        '空欄にするとその割り当てを無効にする。不正・重複は保存時に自動補正する。</div></div>' +
         card(
             '固定ホットキー',
             wrappedTable(

@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::consts;
 
@@ -30,6 +31,16 @@ const REGISTRY_ICON_BYTES: &[u8] = include_bytes!("../../../../assets/icon.ico")
 
 static INIT: Once = Once::new();
 
+/// 通知を表示しない (E2E 用)
+static SUPPRESSED: AtomicBool = AtomicBool::new(false);
+
+/// 以降の通知を表示せず、タイトルだけをログへ記録する
+///
+/// PC を使いながら E2E を実行するとき、テストの操作による通知を出さないために使う
+pub fn suppress_notifications() {
+    SUPPRESSED.store(true, Ordering::Relaxed);
+}
+
 /// Windows トースト通知向けに `AppUserModelID` を初期化する
 ///
 /// プロセスに AUMID を設定し、通知センター表示名とアイコンをレジストリへ登録する
@@ -48,11 +59,53 @@ pub fn init_notifications() {
 /// * `summary` - 通知のタイトル(「ClipRefiner - タイトル」の形式で表示される)
 /// * `body` - 通知の本文
 pub fn show_notification(summary: &str, body: &str) {
+    #[cfg(any(test, feature = "test-helpers"))]
+    if record_for_test(summary, body) {
+        return;
+    }
+    if SUPPRESSED.load(Ordering::Relaxed) {
+        crate::log_debug!("通知を抑止: {summary}");
+        return;
+    }
     ensure_initialized();
 
     if let Err(e) = show_toast(consts::APP_ID, &format_notification_summary(summary), body) {
         crate::log_warn!("通知の表示に失敗: {:?}", e);
     }
+}
+
+#[cfg(any(test, feature = "test-helpers"))]
+thread_local! {
+    /// 捕捉中の通知 (タイトルと本文)。`None` なら捕捉しない
+    static CAPTURED: std::cell::RefCell<Option<Vec<(String, String)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `action` の実行中に呼び出しスレッドが出した通知を、表示せずに取り出す
+///
+/// # Arguments
+/// * `action` - 通知を出す可能性のある処理
+///
+/// # Returns
+/// * `Vec<(String, String)>` - 通知のタイトルと本文 (発行順)
+#[cfg(any(test, feature = "test-helpers"))]
+pub fn capture_notifications(action: impl FnOnce()) -> Vec<(String, String)> {
+    CAPTURED.with(|cell| *cell.borrow_mut() = Some(Vec::new()));
+    action();
+    CAPTURED
+        .with(|cell| cell.borrow_mut().take())
+        .unwrap_or_default()
+}
+
+/// 捕捉中なら通知を記録して `true` を返す
+#[cfg(any(test, feature = "test-helpers"))]
+fn record_for_test(summary: &str, body: &str) -> bool {
+    CAPTURED.with(|cell| {
+        cell.borrow_mut()
+            .as_mut()
+            .map(|captured| captured.push((summary.to_string(), body.to_string())))
+            .is_some()
+    })
 }
 
 /// `AppUserModelID` の初期化を一度だけ実行する
