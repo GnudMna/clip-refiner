@@ -487,6 +487,21 @@ mod tests {
         assert_eq!(html_to_markdown_text(html), "- a\n- b\n\n1. one\n2. two");
     }
 
+    /// `<br>` で改行した行頭の記号は、箇条書き・見出し・番号付きリストにならないようエスケープすること
+    #[test]
+    fn escapes_markers_after_line_break() {
+        for (marker, expected) in [("- b", r"\- b"), ("# b", r"\# b"), ("1. b", r"1\. b")] {
+            for separator in ["", " ", "\n"] {
+                let html = format!("<p>a<br>{separator}{marker}</p>");
+                assert_eq!(
+                    html_to_markdown_text(&html),
+                    format!("a\\\n{expected}"),
+                    "{html:?}"
+                );
+            }
+        }
+    }
+
     /// 表を GFM の表へ変換できるようにすること
     #[test]
     fn converts_table() {
