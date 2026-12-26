@@ -132,6 +132,8 @@ fn should_keep_exclusion<C: TextClipboard>(clipboard: &mut C, state: &Arc<AppSta
 }
 
 /// 手動加工コマンドを処理する
+///
+/// 履歴が有効な場合は加工結果を追加する。除外形式付きの内容は追加しない
 fn handle_process_mode_command<C: TextClipboard + ImageClipboard + HtmlClipboard>(
     clipboard: &mut C,
     state: &Arc<AppState>,
@@ -141,6 +143,9 @@ fn handle_process_mode_command<C: TextClipboard + ImageClipboard + HtmlClipboard
     // 取り消し用テキストと加工対象を同じ読み取りにそろえ、書き戻し前に別のコピーが入れば上書きしない
     let token = clipboard.change_token();
     let keep_exclusion = should_keep_exclusion(clipboard, state);
+    // 履歴からの復元は除外形式を付けないため、除外指定付きの内容は維持の設定にかかわらず残さない
+    let add_history =
+        state.with_config(|c| c.history_enabled) && !clipboard.is_excluded_from_monitoring();
     let pre_text = clipboard.get_text().ok();
     refine_ctx.regex = state.with_config(|c| c.regex.clone());
     let pipeline = [mode];
@@ -168,6 +173,9 @@ fn handle_process_mode_command<C: TextClipboard + ImageClipboard + HtmlClipboard
             state
                 .clipboard_session()
                 .record_processing_success(&processed);
+            if add_history {
+                state.add_to_history(&processed);
+            }
             show_process_notification(state, &pipeline, &processed);
         }
         Ok(ClipboardProcessOutcome::ImageProcessed { width, height }) => {

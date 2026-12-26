@@ -91,13 +91,14 @@ fn history_restore_via_set_text_avoids_immediate_reprocess() {
     assert_eq!(harness.clipboard_text(), "restored-from-history");
 }
 
-/// 変更のない手動加工ではクリップボードを変更しないようにすること
+/// 変更のない手動加工ではクリップボードを変更せず、履歴にも追加しないこと
 #[test]
 fn worker_process_mode_leaves_unchanged_text() {
-    let mut harness = ClipboardHarness::with_text("already-trimmed");
+    let mut harness = ClipboardHarness::with_text("already-trimmed").with_history(true);
 
     harness.process_mode(RefineMode::Trim);
     assert_eq!(harness.clipboard_text(), "already-trimmed");
+    assert_eq!(harness.history_len(), 0);
 }
 
 /// 手動加工の読み取り直後に別のコピーが入った場合、上書きも取り消し元の記録もしないこと
@@ -158,5 +159,38 @@ fn image_processing_keeps_exclusion() {
         harness.undo();
         assert_eq!(harness.clipboard_text(), "a\tb");
         assert!(harness.clipboard_is_excluded());
+    }
+}
+
+/// 手動加工の結果を履歴に追加すること
+#[test]
+fn worker_process_mode_adds_result_to_history() {
+    let mut harness = ClipboardHarness::with_text("  manual  ").with_history(true);
+
+    harness.process_mode(RefineMode::Trim);
+    assert_eq!(harness.history_entries(), vec!["manual"]);
+}
+
+/// 履歴が無効の場合、手動加工の結果を履歴に追加しないこと
+#[test]
+fn worker_process_mode_skips_history_when_disabled() {
+    let mut harness = ClipboardHarness::with_text("  manual  ").with_history(false);
+
+    harness.process_mode(RefineMode::Trim);
+    assert_eq!(harness.history_len(), 0);
+}
+
+/// 除外形式付きの内容の手動加工は、除外形式の維持の設定にかかわらず履歴に追加しないこと
+#[test]
+fn worker_process_mode_keeps_excluded_content_out_of_history() {
+    for keep_exclusion in [true, false] {
+        let mut harness = ClipboardHarness::with_text("  secret  ")
+            .with_excluded_clipboard()
+            .with_history(true);
+        harness.with_config_mut(|c| c.keep_clipboard_exclusion = keep_exclusion);
+
+        harness.process_mode(RefineMode::Trim);
+        assert_eq!(harness.clipboard_text(), "secret");
+        assert_eq!(harness.history_len(), 0);
     }
 }
