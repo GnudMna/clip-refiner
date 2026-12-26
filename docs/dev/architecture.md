@@ -139,7 +139,7 @@ Rust 側 (`tray/selector/`) は CSS とバンドル JS をインライン展開�
 | `features/` | トレイメニュー項目ごとのドメイン実装。各サブモジュールが `menu.rs` (構築・更新) と `event.rs` (クリック処理) を担う (`regex` 含む) |
 | `menu/` | `TrayMenu` 型定義、メニュー全体の組み立て・設定同期・履歴 / 連続記録メニュー再構築の共通化・アイコン |
 | `event/` | tao イベントループへの委譲 (`loop_event`, `user_event/` ルーター + ドメインハンドラ)、ホットキー・OCR・設定再読み込み、`handle_menu_event` ルーティング。`loop_event` 末尾でセレクター保持同期とアイドル起床 (`ControlFlow::WaitUntil`) |
-| `selector/` | クイック / 登録クリップセレクターの WebView 束 (`SelectorUi`)。`lazy.rs` が両セレクター共通の遅延生成 `WebView` と保持状態 (`LazySelector`)、`retention.rs` が保持方針、`webview_policy.rs` が CSP と遷移許可、`view_model.rs` が一覧 JSON の組み立て (画像サムネイルのキャッシュを含む) を担う |
+| `selector/` | クイック / 登録クリップセレクターの WebView 束 (`SelectorUi`)。`lazy.rs` が両セレクター共通の遅延生成 `WebView` と保持状態 (`LazySelector`)、`retention.rs` が保持方針、`webview_policy.rs` が CSP と遷移許可、`view_model.rs` が一覧 JSON の組み立て (画像サムネイルのキャッシュを含む)、`preview_worker.rs` が別スレッドでのサムネイル・ホバープレビューの作成を担う |
 | `settings/` | 設定ウィンドウ (下表参照) |
 | `worker/` | クリップボード I/O 集約・監視ループ・コマンド処理。クリップボード変更 (OS 通知とシーケンストークン) と設定ディレクトリ変更の検知もここに置く |
 | `state/` | `AppState` (設定・横断操作) とサブ状態アクセサ (`worker` / `clipboard_session` / `config_sync` / `settings_pending`)、メニュー構築用の `MenuSnapshot` (必要フィールドのみ)、`AppEvent` (ドメイン別サブイベントのハブ) |
@@ -311,6 +311,7 @@ flowchart TB
 | **Oneshot IPC Server** (`ipc/`) | 専用 (+ 接続ごとの一時スレッド) | 名前付きパイプでワンショット要求を受け、`ProcessOneshotPipeline` をワーカーへ委譲する ([ワンショット IPC サーバ](#ワンショット-ipc-サーバ)) |
 | **Clipboard Worker** (`tray/worker/`) | 専用 | すべてのクリップボード読み書き (`OwnedClipboard`)、監視ループ、設定ファイルの外部変更検知 ([ワーカーの起床](#ワーカーの起床)) |
 | **Image File Host** (`clip-refiner-core` の `native/clipboard_file`) | 専用 (STA) | 画像を仮想ファイルとして載せ、貼り付け先からの要求に応じる。ワーカーの `OwnedClipboard` が最初の書き込みで起動し、破棄時に join する |
+| **Preview Worker** (`tray/selector/preview_worker.rs`) | 必要時の一時スレッド | 登録画像のサムネイルとホバープレビューを、UI スレッドと設定のロックの外で作る。完了は `ClipsEvent::ThumbnailsReady` / `ImagePreviewReady` でイベントループへ知らせる。同じ画像の作成は重ねて始めない |
 | **AppState** (`tray/state/`) | 共有 (`Arc`) | 設定 (`RwLock`)、監視世代、イベントプロキシ。履歴・Undo・二重加工防止は `clipboard_session()`、ワーカー稼働は `worker()`、設定ディスク同期は `config_sync()`、設定 UI 適用待ちは `settings_pending()` 経由 |
 
 #### ワーカーの起床

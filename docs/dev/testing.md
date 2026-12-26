@@ -80,7 +80,7 @@ E2E 用のビルドは対象と feature を `cargo test` と揃え、互いの�
 | 変更の内容 | 実行するもの |
 | :--- | :--- |
 | `e2e/`、`package.json`、ESLint・Prettier などの設定、`scripts/common/*.ts` だけ | pnpm レーン (+ アプリ・E2E に関われば E2E) |
-| `.rs`、`Cargo.*`、`deny.toml`、`clippy.toml`、`rustfmt.toml`、`about.toml`、`rust-toolchain.toml`、`.cargo/` だけ | supply・rust レーン (E2E はアプリ本体 `crates/clip-refiner*` と `Cargo.*` の変更時のみ) |
+| `.rs`、`Cargo.*`、`deny.toml`、`clippy.toml`、`rustfmt.toml`、`about.toml`、`rust-toolchain.toml`、`.cargo/` だけ | supply・rust レーン (E2E は `crates/clip-refiner/`・`crates/clip-refiner-updater/`・ルートの `Cargo.*`・`.cargo/`・`rust-toolchain.toml` の変更時のみ。`crates/clip-refiner-core/` だけの変更では実行しない) |
 | 上記のどちらにも当たらないファイル (`crates/` の `.rs` 以外、`docs/`、`scripts/`、`CHANGELOG.md`、`assets/` など) | 全レーン (`cargo test` が docs と UI バンドルの整合も検証するため) |
 
 基準が見つからない、または差分が無いときは全チェックを実行する。PR 前・リリース前の最終確認は `-Quick` なしで行う。
@@ -103,13 +103,13 @@ cargo test --doc --features test-helpers
 | モジュール | 検証内容 |
 | :--- | :--- |
 | `monitor` | 監視加工、Undo、自動変換無効時のスキップ、履歴上限、本文上限超過時の非加工、同一テキストの再加工抑制、自身の書き戻しスキップ、パイプライン、連続記録中の自動加工停止、HTML 形式の読み取り (`html-to-markdown`) と書き込み (`markdown-to-rich-text`) |
-| `worker` | 手動加工 (`ProcessMode`)、変更なし加工、Undo 空実行、履歴復元後の再加工抑制 (Polling / Event) |
+| `worker` | 手動加工 (`ProcessMode`)、変更なし加工、Undo 空実行、履歴復元後の再加工抑制 (Polling / Event)、手動加工の結果の履歴への記録、除外形式の維持 |
 | `worker_recovery` | クリップボードワーカーの起動、`restart` による復旧、復旧メニュー表示 |
 | `history` | 暗号化履歴の記録・重複処理・復号 |
 | `regex` | `config` の正規表現設定、コンパイルキャッシュ、Event 方式 |
 | `ocr` | OCR 結果のクリップボード書き込みと再加工抑制 |
 | `record` | 連続記録キュー (FIFO、貼り付け排出、履歴との独立性) |
-| `clips` | 登録クリップの保存・コピーと再加工抑制、本文・ラベルの編集後のコピー、テンプレートの展開 (通常クリップは展開しない・書式不正時はクリップボードを変えない) |
+| `clips` | 登録クリップの保存・コピーと再加工抑制、本文・ラベルの編集後のコピー、テンプレートの展開 (通常クリップは展開しない・書式不正時はクリップボードを変えない) と連番、読み込めないクリップの通知、除外形式の付与 |
 | `settings` | 設定ウィンドウ IPC のマージ・パッチ適用・監視/正規表現/連続記録/自動変換と連続記録の排他・`config.toml` 永続化往復 |
 | `notification` | 通知設定の IPC パッチ・トレイメニュー連携 |
 | `platform` | ホットキー解釈・OS 登録・自動起動状態照会 |
@@ -248,9 +248,9 @@ pnpm run test:e2e
 | :--- | :--- |
 | `settings.spec.ts` | タブの表示と矢印キー移動、監視周期の debounce 保存と外部変更の `config.toml` バナー、履歴クリアの確認ダイアログ、自動変換と連続記録の排他、お気に入り並べ替えの保存、登録クリップ編集ダイアログ (検証・保存失敗の表示・Esc・一覧変更で閉じる) と最小幅での操作ボタンの表示、情報タブのボタンとライセンス表示、閉じるボタン |
 | `quick_selector.spec.ts` | 検索・矢印 / Enter・Escape、カテゴリ見出しの開閉と再表示時の復元、`Ctrl+Enter` による自動変換への切替 (連続記録中を含む)、お気に入り順と `Ctrl+Shift+↑/↓` 並べ替えの保存 |
-| `clip_selector.spec.ts` | 空表示・検索・矢印 / Enter・Escape、`×` による行内の削除確認と Esc での取り消し、並べ替えボタン、テンプレートバッジ、画像のサムネイルとホバープレビュー |
+| `clip_selector.spec.ts` | 空表示・検索・矢印 / Enter・Escape、`×` による行内の削除確認と Esc での取り消し、並べ替えボタン、テンプレートバッジ、画像のサムネイルとホバープレビュー、サムネイル反映時のスクロール位置と削除確認の維持 |
 
-ハーネスは `ClipRefiner.exe --e2e-window settings|quick|clip` を一時設定ディレクトリ (`CLIP_REFINER_CONFIG_DIR`) で起動し、stdout の `E2E_READY` のあと Playwright が CDP 接続する。実行ファイルパスは `CLIP_REFINER_E2E_EXE` で上書きできる (未設定時は Cargo の target ディレクトリの `debug/ClipRefiner.exe`)。失敗したテストは `fixtures.ts` が手動で記録した Playwright トレースを `test-results/**/trace.zip` に残す (`npx playwright show-trace`)。
+ハーネスは `ClipRefiner.exe --e2e-window settings|quick|clip` を一時設定ディレクトリ (`CLIP_REFINER_CONFIG_DIR`) で起動し、stdout の `E2E_READY` のあと Playwright が CDP 接続する。実行ファイルパスは `CLIP_REFINER_E2E_EXE` で上書きできる (未設定時は Cargo の target ディレクトリの `debug/ClipRefiner.exe`)。失敗したテストは `fixtures.ts` が手動で記録した Playwright トレースを `test-results/**/trace.zip` に残す (`pnpm exec playwright show-trace <trace.zip>`)。
 
 ハーネスは終了時に、一時設定ディレクトリと `%TEMP%` の `ClipRefiner-WebView2-e2e-<ポート>` (全 `WebView` で共有する WebView2 のデータ) を削除する。強制終了で残った分は、次の実行の開始時 (`e2e/support/global_setup.ts`) に、作成から 10 分以上たったものだけ削除する。
 

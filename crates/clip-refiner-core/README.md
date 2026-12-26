@@ -2,7 +2,7 @@
 
 `ClipRefiner` はデスクトップ常駐アプリが主用途だが、加工ロジックは GUI 非依存の **`clip-refiner-core`** クレート (`clip_refiner_core`) として他プロジェクトから呼び出せる。`clip-refiner` パッケージはアプリ起動 (`run`) とトレイ常駐 UI (feature `app`) 専用で、core の API は re-export しない。ライブラリとして使うときは `clip-refiner-core` に依存する。
 
-ClipRefiner はアプリケーションとして提供しているため、ライブラリ API の変更は [CHANGELOG.md](../../CHANGELOG.md) に記載しない。設定スキーマ変更は **Settings** 節に移行方法を記載する。アプリ (`clip-refiner`) と加工・設定 (`clip-refiner-core`) の semver はクレートごとに独立して扱う。
+ClipRefiner はアプリケーションとして提供しているため、ライブラリ API の変更は [CHANGELOG.md](../../CHANGELOG.md) に記載しない。バージョン番号はアプリと共通 (ルート `Cargo.toml` の `[workspace.package]`) で、ライブラリ API の互換性は表さない。crates.io には公開していないため、path で依存する。
 
 ## 依存の追加
 

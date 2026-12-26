@@ -256,7 +256,7 @@ notify_result = false
 
 ## 通知 (`notification_settings`)
 
-デスクトップ通知は **マスター** (`notification_settings.enabled`) と **種類別トグル** で制御する。起動失敗・設定読み込み失敗・クリップボード初期化失敗などの **エラー通知はマスター OFF でも常に表示** する。
+デスクトップ通知は **マスター** (`notification_settings.enabled`) と **種類別トグル** で制御する。起動失敗・設定読み込み失敗・クリップボード初期化失敗・登録クリップの登録やコピーの失敗・「加工をスキップ」などの **エラー通知はマスター OFF でも常に表示** する。
 
 | 操作 | 動作 |
 | :--- | :--- |
@@ -271,7 +271,7 @@ notify_result = false
 | `notify_auto_refine` | `true` | 自動変換の有効・無効の切替 (連続記録モードとの排他は下記の注記を参照) |
 | `notify_history_restore` | `true` | 履歴からの復元 |
 | `notify_ocr` | `true` | 画面 OCR 完了 |
-| `notify_registered_clip` | `true` | 登録クリップのコピー・登録 |
+| `notify_registered_clip` | `true` | 登録クリップのコピー・登録 (失敗は、この設定によらず常に表示する) |
 | `notify_favorites` | `true` | お気に入りの登録・解除 (登録上限の案内を含む) |
 | `notify_continuous_record` | `true` | 連続記録モードの有効化・取り出しなど |
 | `notify_result` | `false` | 上記通知本文にクリップボード内容を含めるか (マスターとは独立) |
